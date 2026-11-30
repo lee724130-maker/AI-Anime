@@ -40,6 +40,35 @@ const SEGMENT_EDITABLE_FIELDS = [
   'prompt', 'prompt_cn', 'duration', 'character_refs', 'prop_refs', 'scene_refs',
 ] as const;
 
+/**
+ * 看板用的单项目进度聚合结果（`GET /api/drama/board` 的 projects[].progress）。
+ * 提到模块作用域并 export：tsconfig 开了 `declaration: true`，
+ * 接口若定义在方法内部，公开方法的返回类型无法被声明文件引用（TS4053/4055）。
+ */
+export interface DramaBoardProgress {
+  episodes_total: number;
+  episodes_done: number;
+  /** stitch_status = 'stitching'，正在合成 */
+  episodes_stitching: number;
+  episodes_failed: number;
+  /** 未开始合成的集数（含 pending 与任何未识别的新状态值） */
+  episodes_pending: number;
+  /** video_url 非空的分集数，即「已出成片」 */
+  videos_ready: number;
+  duration_total: number;
+  segments_total: number;
+  segments_done: number;
+  segments_running: number;
+  segments_failed: number;
+  segments_pending: number;
+  assets_total: number;
+  /** 按「有没有图」计，与 status 是两个维度，可能和 assets_failed 有交集 */
+  assets_ready: number;
+  assets_failed: number;
+  /** 加权流水线完成度 0~100，权重见 getBoard 内注释 */
+  percent: number;
+}
+
 @Injectable()
 export class DramaService {
   private readonly logger = new Logger(DramaService.name);
@@ -115,6 +144,200 @@ export class DramaService {
       cover_url: p.cover_url || coverMap[p.id] || null,
     }));
     return { items: result, total, page, limit };
+  }
+
+  /**
+   * 制片看板聚合（2026-11-30，配合 /drama 看板改造新增，只读）
+   *
+   * 为什么需要它：改造前列表页只有一行 status 文字，完全看不出制作进度；
+   * 而 Episodes.tsx 为了算每集的片段完成度，对**每一集**单独发一次
+   * `GET /episodes/:id/segments`（12 集 = 12 次请求，典型 N+1）。
+   * 看板要显示真实进度，放在前端拼必然 N+1，所以收到后端一次算完。
+   *
+   * 开销：固定 4~6 条 SQL（项目 1 + 分集/片段/资产聚合各 1 + 封面回落 1~2），
+   * 与项目数、集数、片段数无关。全程只读，不改表、不写行。
+   *
+   * ⚠️ 必须兼容生产 MySQL **5.7.43**（本地是 8.4.9，两边已经因排序规则踩过一次坑，
+   * 见 cleanup.service.ts 的注释）。所以这里：不用 CTE、不用窗口函数、
+   * 不写任何 `utf8mb4_0900_*` COLLATE；`SUM(<布尔表达式>)` 是 5.7/8.x 都支持的写法。
+   *
+   * 状态分桶策略：只显式识别「完成」与「失败」两组已知值，**其余一律计入待处理/在制**。
+   * 这样将来后端新增一个状态值时，看板的数字不会凭空减少（宁可低估进度也不虚报）。
+   */
+  async getBoard(userId: number, limit = 100) {
+    const DONE = new Set(['completed', 'done']);
+    const FAILED = new Set(['failed', 'error']);
+    const RUNNING = new Set(['generating', 'running', 'processing', 'queued']);
+
+    const projects = await this.projectRepo.find({
+      where: { user_id: userId },
+      order: { updated_at: 'DESC' },
+      take: Math.min(Math.max(Number(limit) || 100, 1), 200),
+    });
+    const ids = projects.map(p => p.id);
+
+    type Prog = DramaBoardProgress;
+    const prog = new Map<number, Prog>();
+    for (const id of ids) {
+      prog.set(id, {
+        episodes_total: 0, episodes_done: 0, episodes_stitching: 0, episodes_failed: 0,
+        episodes_pending: 0, videos_ready: 0, duration_total: 0,
+        segments_total: 0, segments_done: 0, segments_running: 0, segments_failed: 0, segments_pending: 0,
+        assets_total: 0, assets_ready: 0, assets_failed: 0, percent: 0,
+      });
+    }
+
+    if (ids.length) {
+      // raw query() 不认 TypeORM 的 :...ids 展开语法，必须自己铺 ? 占位符
+      const ph = ids.map(() => '?').join(',');
+      const db = this.projectRepo.manager;
+
+      const epRows: Array<{ project_id: number; stitch_status: string; n: string; vids: string; dur: string }> =
+        await db.query(
+          `SELECT project_id, stitch_status,
+                  COUNT(*) AS n,
+                  SUM(video_url IS NOT NULL AND video_url <> '') AS vids,
+                  COALESCE(SUM(duration), 0) AS dur
+           FROM drama_episodes
+           WHERE project_id IN (${ph})
+           GROUP BY project_id, stitch_status`, ids);
+
+      const segRows: Array<{ project_id: number; st: string; n: string }> = await db.query(
+        `SELECT ep.project_id AS project_id, s.status AS st, COUNT(*) AS n
+         FROM drama_segments s
+         INNER JOIN drama_episodes ep ON ep.id = s.episode_id
+         WHERE ep.project_id IN (${ph})
+         GROUP BY ep.project_id, s.status`, ids);
+
+      // assets_ready 按「有没有图」算，与 status 是两个维度（前端 Assets 页也是这么判的），
+      // 所以 ready 与 failed 可能来自同一行，这里刻意不做互斥。
+      const assetRows: Array<{ project_id: number; status: string; n: string; imgs: string }> = await db.query(
+        `SELECT project_id, status,
+                COUNT(*) AS n,
+                SUM(image_url IS NOT NULL AND image_url <> '') AS imgs
+         FROM drama_assets
+         WHERE project_id IN (${ph})
+         GROUP BY project_id, status`, ids);
+
+      for (const r of epRows) {
+        const p = prog.get(Number(r.project_id)); if (!p) continue;
+        const n = Number(r.n) || 0;
+        p.episodes_total += n;
+        if (DONE.has(r.stitch_status)) p.episodes_done += n;
+        else if (FAILED.has(r.stitch_status)) p.episodes_failed += n;
+        else if (r.stitch_status === 'stitching') p.episodes_stitching += n;
+        else p.episodes_pending += n;
+        p.videos_ready += Number(r.vids) || 0;
+        p.duration_total += Number(r.dur) || 0;
+      }
+      for (const r of segRows) {
+        const p = prog.get(Number(r.project_id)); if (!p) continue;
+        const n = Number(r.n) || 0;
+        p.segments_total += n;
+        if (DONE.has(r.st)) p.segments_done += n;
+        else if (FAILED.has(r.st)) p.segments_failed += n;
+        else if (RUNNING.has(r.st)) p.segments_running += n;
+        else p.segments_pending += n;
+      }
+      for (const r of assetRows) {
+        const p = prog.get(Number(r.project_id)); if (!p) continue;
+        const n = Number(r.n) || 0;
+        p.assets_total += n;
+        if (FAILED.has(r.status)) p.assets_failed += n;
+        p.assets_ready += Number(r.imgs) || 0;
+      }
+
+      // 封面回落链与 list() 保持一致：项目自带 → 首个有片的分集 → 首个有片的片段
+      const coverMap: Record<number, string> = {};
+      const epCovers: Array<{ project_id: number; url: string }> = await db.query(
+        `SELECT ep.project_id AS project_id, ep.video_url AS url
+         FROM drama_episodes ep
+         WHERE ep.project_id IN (${ph}) AND ep.video_url IS NOT NULL AND ep.video_url <> ''
+         ORDER BY ep.project_id, ep.episode_no ASC`, ids);
+      for (const r of epCovers) {
+        const k = Number(r.project_id);
+        if (!coverMap[k]) coverMap[k] = r.url;
+      }
+      const missing = ids.filter(id => !coverMap[id] && !projects.find(x => x.id === id)?.cover_url);
+      if (missing.length) {
+        const ph2 = missing.map(() => '?').join(',');
+        const segCovers: Array<{ project_id: number; url: string }> = await db.query(
+          `SELECT ep.project_id AS project_id, s.video_url AS url
+           FROM drama_segments s
+           INNER JOIN drama_episodes ep ON ep.id = s.episode_id
+           WHERE ep.project_id IN (${ph2}) AND s.video_url IS NOT NULL AND s.video_url <> ''
+           ORDER BY ep.project_id, ep.episode_no, s.segment_no`, missing);
+        for (const r of segCovers) {
+          const k = Number(r.project_id);
+          if (!coverMap[k]) coverMap[k] = r.url;
+        }
+      }
+
+      for (const p of prog.values()) {
+        // 权重：片段生成是全流程主要耗时与积分开销（60），整集合成次之（30），设定图（10）。
+        // 刻意不按「项目状态」直接给 100%，避免 completed 项目里其实还有失败片段时虚高。
+        const segRatio = p.segments_total ? p.segments_done / p.segments_total : 0;
+        const epRatio = p.episodes_total ? p.episodes_done / p.episodes_total : 0;
+        const asRatio = p.assets_total ? Math.min(1, p.assets_ready / p.assets_total) : 0;
+        p.percent = Math.round(segRatio * 60 + epRatio * 30 + asRatio * 10);
+      }
+
+      return {
+        projects: projects.map(p => ({
+          ...p,
+          cover_url: p.cover_url || coverMap[p.id] || null,
+          progress: prog.get(p.id),
+          next_action: this.deriveNextAction(p, prog.get(p.id)!),
+        })),
+        stats: this.buildBoardStats(projects, prog),
+      };
+    }
+
+    return { projects: [], stats: this.buildBoardStats([], prog) };
+  }
+
+  /** 看板卡片的「下一步该干什么」——由真实聚合结果推导，不看 status 字段猜 */
+  private deriveNextAction(p: DramaProject, g: {
+    episodes_total: number; episodes_done: number; episodes_failed: number; videos_ready: number;
+    segments_total: number; segments_done: number; segments_failed: number;
+    assets_total: number; assets_ready: number;
+  }): 'analyze' | 'confirm' | 'assets' | 'segments' | 'stitch' | 'watch' | 'retry' {
+    if (p.status === 'failed' || g.episodes_failed > 0 || g.segments_failed > 0) {
+      // 有失败项时优先引导去重跑，但已出片的仍应能先看片，所以 watch 排在前面
+      if (g.videos_ready === 0) return 'retry';
+    }
+    if (!g.episodes_total) {
+      return (p.status === 'draft' || p.status === 'outline_pending') ? 'analyze' : 'confirm';
+    }
+    if (g.assets_total > 0 && g.assets_ready === 0) return 'assets';
+    if (g.segments_total === 0) return 'segments';
+    if (g.segments_failed > 0) return 'retry';
+    if (g.segments_done < g.segments_total) return 'segments';
+    if (g.episodes_done < g.episodes_total) return 'stitch';
+    return g.videos_ready > 0 ? 'watch' : 'stitch';
+  }
+
+  private buildBoardStats(projects: DramaProject[], prog: Map<number, any>) {
+    const by_status: Record<string, number> = {};
+    for (const p of projects) by_status[p.status] = (by_status[p.status] || 0) + 1;
+    const sum = (k: string) => Array.from(prog.values()).reduce((a: number, g: any) => a + (g?.[k] || 0), 0);
+    return {
+      projects: projects.length,
+      by_status,
+      episodes_total: sum('episodes_total'),
+      episodes_done: sum('episodes_done'),
+      episodes_failed: sum('episodes_failed'),
+      videos_ready: sum('videos_ready'),
+      duration_total: sum('duration_total'),
+      segments_total: sum('segments_total'),
+      segments_done: sum('segments_done'),
+      segments_running: sum('segments_running'),
+      segments_failed: sum('segments_failed'),
+      assets_total: sum('assets_total'),
+      assets_ready: sum('assets_ready'),
+      in_progress_projects: Array.from(prog.values())
+        .filter((g: any) => g && (g.segments_running > 0 || g.episodes_stitching > 0)).length,
+    };
   }
 
   async getById(userId: number, id: number) {
