@@ -72,11 +72,18 @@
 ### 🔴 一个会影响部署的遗留问题（需决策）
 
 `backend/output/` 被 `backend/.gitignore:51` 忽略，仓库跟踪文件数 **0** ——
-**连现有的 `promo_cover_rel3/4/5.png` 也都不在 git 里**。所以种子 SQL 能进仓库，
-但海报 PNG **无法随 git 交付**，生产上线时必须单独上传该文件，否则新卡片是空封面
+**连现有的 `promo_cover_rel3/4/5.png` 也都不在 git 里**。所以海报 PNG **无法随 git 交付**，
+生产上线时必须单独上传该文件，否则新卡片是空封面
 （前端会回落到灰阶+青 CSS 占位，不会报错，属于静默降级）。
 可选处理：① 在某个被跟踪的目录存一份副本并在部署脚本里拷到 `output/`；
 ② 每次部署手工上传。需要用户定，我没擅自新建目录约定。
+
+⚠️ **同一天另有一处我自己写错并已纠正的记录**：我先前写"种子 SQL 能进仓库"，
+实际 `.gitignore:33` 有 `seed-*.sql` 规则，只对 `backend/seed-prompt-templates.sql` 逐个开了例外，
+所以 `seed-feature-releases.sql` 第一次提交时**根本没进仓库**（那次 commit 只含 AGENTS.md，
+而提交信息却写了"种子 SQL"——名不副实）。现已按同一先例补 `!backend/seed-feature-releases.sql`
+例外并实际提交。教训：**新建种子/配置类文件前先 `git check-ignore -v` 确认它会不会被忽略**，
+别假设"放进去=交付了"。
 
 ### 本地库状态变化
 

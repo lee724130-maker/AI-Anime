@@ -32,6 +32,9 @@ frontend/dist-deploy/
 *.err
 seed-*.sql
 !backend/seed-prompt-templates.sql
+# 2026-11-30：漫画工作室封面种子。此文件只含标题/文案/相对路径，无任何密钥或用户数据，
+# 且必须入库才能随部署交付（否则生产拿不到），故按上一行同样的逐个例外方式放行。
+!backend/seed-feature-releases.sql
 test-ffmpeg.js
 backend/api-test-results.md
 
