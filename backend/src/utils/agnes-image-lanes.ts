@@ -68,21 +68,31 @@ export function resolveAgnesImageLanes(
 }
 
 /**
- * 从候选线路里挑一条。策略：跳过冷却中的线路，再取「排队任务数最少」的（真正的负载分担），
- * 并列时优先主线路（cn），保证默认行为与改造前一致。
- * @param pending laneId → 已排队（含正在执行）的任务数
- * @param onCooldown 该线路是否处于冷却
+ * 从候选线路里挑一条：取「排队最少」的那条，平票时按 seq 轮转。
+ *
+ * ⚠️ 2026-11-30 修掉一个让第二条线路几乎吃不到活的分配偏置。
+ * 旧实现是 `reduce((best,cur) => pending[cur] < pending[best] ? cur : best)`，
+ * 用的是**严格小于**，而 lanes 顺序固定为 [cn, intl] —— 于是两线路排队数相等时
+ * `intl < cn` 恒为假，best 永远留在 cn，**所有平票都判给中国区**。
+ * 实测（4 个并发任务）分配结果 CN:INTL = 3:1，墙钟只快 1.26x 而非接近 2x。
+ * 改成「先求最小负载，再在并列者中按 seq 轮转」，平票才会真正摊开。
+ *
+ * @param pending laneId → 排队数（含正在执行）
+ * @param onCooldown 该线路是否在冷却
+ * @param seq 单调递增计数器（调用方持有），用于平票轮转；不传则退化为取第一个并列者
  */
 export function pickAgnesImageLane<T extends { id: string }>(
   lanes: T[],
   pending: Record<string, number>,
   onCooldown: (laneId: string) => boolean,
+  seq = 0,
 ): T | null {
   const usable = lanes.filter((l) => !onCooldown(l.id));
   if (!usable.length) return null;
-  return usable.reduce((best, cur) =>
-    (pending[cur.id] ?? 0) < (pending[best.id] ?? 0) ? cur : best,
-  );
+  const min = Math.min(...usable.map((l) => pending[l.id] ?? 0));
+  const tied = usable.filter((l) => (pending[l.id] ?? 0) === min);
+  // 平票轮转：只有 1 个候选时取模也安全
+  return tied[seq % tied.length] ?? tied[0];
 }
 
 /**
