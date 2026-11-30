@@ -1,5 +1,80 @@
 # 修复日志
 
+## 2026-11-30 批次J-1 + 3 项授权修复 + **首次生产上线**（远端 main = `c52d851`）
+
+### 上线前完成的 5 个提交
+
+| 提交 | 内容 |
+|---|---|
+| `dcb5a44` | `fix(backend)` CleanupService collation bug —— 磁盘自动清理此前一直没在工作 |
+| `ee16112` | `feat(frontend)` 批次 J-1 共用组件：Logo / SessionExpiredModal / VideoPlayer（25/25） |
+| `893aaf7` | `fix(frontend)` Canvas 文字节点白字压浅紫底，对比度 1.07:1 → **18.88:1**（20/20） |
+| `236aacf` | `style(frontend)` `LIGHT_TOKENS` 补 `colorPrimary`，浅色 `--ant-color-primary` `#1677ff` → `#6c5ce7` |
+| `4012c6d` | `chore(frontend)` 删除 `index.css` 13 个已验证死规则（341 → 306 行，24/24 + 14/14） |
+
+死规则删除差点误删 `.ltv-rel-tag-beta` / `.ltv-rel-tag-hot` —— `Home/index.tsx:390` 用
+`` `ltv-rel-tag-${(r.tag||'new').toLowerCase()}` `` **运行时拼类名**，字面量扫描必然误报零使用。
+**教训：判断 CSS 死规则不能只 grep 完整类名，必须同时查「是否有以它为前缀的模板字符串 className」。**
+另一处：`index.css` 里多个 `@media`/`@supports` 都用裸 `}` 闭合，按「整行等于 `}`」删会报废全部响应式规则。
+
+### 生产上线（16:23 首次 / 16:29 修复重上）
+
+按 `docs/deploy.md` 的五步流程走，但**改用 OpenSSH 密钥**（`~/.ssh/id_ed25519_ai_anime` 已能免密登录，
+文档里"没有私钥文件"那条已过时；也不再需要 plink+密码）。
+
+**过程中拦住的三个真问题**（都是先勘察才发现，不是运气）：
+
+1. **`backend/dist` 混着一棵陈旧扁平树**。`tsconfig.build.json` 带 `rootDir:"./src"` → 产出
+   `dist/main.js`（扁平）；`tsconfig.json` 无 rootDir → 产出 `dist/src/main.js`（嵌套）。
+   **pm2 入口是 `dist/src/main.js`**，生产 `dist` 顶层只有 `scripts`/`src`。我 11-25 误用 build 配置
+   留下的扁平树里是**不含当天修复的旧代码**（`COLLATE=0`）。若直接打包上传就会把旧代码带上线。
+   改法：`npx tsc --outDir <独立暂存> --incremental false` 全新构建，只取 `src`+`scripts`。
+2. **PowerShell 5.1 的 `Compress-Archive` 写反斜杠条目名**，`unzip` 两次都返回非零（但解压结果其实正确：
+   878 文件、结构无误、无反斜杠垃圾文件）。文档说的"warning 但结果正常"是对的，我的 `|| fail` 判得过严。
+   `[AppContext]::SetSwitch('...UseBackslash',$false)` 在 .NET Framework 下也不生效。**最终改用 tar.gz**
+   （Windows 自带 bsdtar，条目天然正斜杠，`tar xzf` 无警告退出码问题），体积还小了 26%。
+3. **🔴 生产 MySQL 是 5.7.43，不是 8.0.46**。`mysql --version` 报的是**客户端**版本，会误导；
+   真实版本要 `SELECT VERSION()`。5.7 完全没有 `utf8mb4_0900_*` 排序规则 → 我 11-30 上午那个
+   "统一到 0900"的修复在生产直接 `ER_UNKNOWN_COLLATION(1273)`，**反而把生产本来正常的磁盘清理弄坏了**
+   （失败方式是安全的：中止本轮、保护文件，无数据丢失）。
+   实测分布：生产 29 张 `utf8mb4_general_ci` + `comic_projects` `utf8mb4_unicode_ci`；
+   本地 8.4.9 是 29 张 `utf8mb4_0900_ai_ci` + 同 `comic_projects`。两边唯一共有的值是
+   **`utf8mb4_unicode_ci`** → 34 个分支全部改用它（`094af4e`→amend 后为本次 `c52d851` 内）。
+   **教训：本地库版本与生产不一致时「本地实测通过」不等于生产可用。**
+
+**回滚点**（带时间戳，没覆盖历史 `dist_bak`）：
+```
+/home/www/ai-anime/rollback/20261130-162326/   # 上线前的 11-11 构建
+/home/www/ai-anime/rollback/20261130-162943/   # 首次上线后
+# 回滚：tar xzf <归档>/backend-dist.tar.gz  -C /home/www/ai-anime/backend
+#      tar xzf <归档>/frontend-dist.tar.gz -C /home/www/ai-anime/frontend
+#      pm2 restart ai-anime-backend --update-env
+```
+
+### 上线后验证（全部实测值）
+
+- 健康：`api/user/profile=401`、`/=200`、`api/generate/tasks=401`、路由映射 251 条、`restarts=63 unstable=0`
+- 产物一致：`index-BMh9sdSM.js` / `index-DeAITBYY.css` 与本地构建 hash 一致，`index.html` 引用的正是这两个
+- **静态签名守卫端到端**（用生产自己的 JWT_SECRET 现签真实文件）：
+  合法签名 → **200 / image/png / 579,869 字节**（与文件大小精确一致）；
+  去签名 / 篡改签名 / 已过期 → **全 403**；未签名 `/static/*` 5 例全 403；伪造 sig 403；
+  正常前端资源 `/assets/*`、`/favicon.ico` 仍 **200**（未被误伤）
+- **collation 修复正面证据**：从**上线产物**里正则抽出完整 34 分支 SQL（4022 字符），
+  在生产 5.7.43 库执行 **EXIT=0、88 行、零错误**；同一条在本地 8.4.9 也是 EXIT=0、88 行。
+  重启后 CleanupService 无 warn（该方法成功路径本就静默，只在失败/跳过时记日志）。
+- 双主题走查（生产站，只读）：`/`、`/login`、`/register`、`/open-gallery` × 暗/浅 ——
+  HTTP 200、`data-theme` 正确、React 挂载、**零 JS 错误**、无横向溢出（1600/1600）、无破图；
+  `/tasks` `/dashboard` `/user` `/canvas` `/generate` 未登录全部正确跳 `/login`。
+  `--primary` 暗 `#818cf8` / 浅 `#6c5ce7` ✓
+- 探针一处**误报**已查实：暗色 `/` 报 1 个近白块 `lp-hero__btn`。`landing.css` 头部注明 Hero 是
+  故意不参与主题切换的固定深紫带；实测两主题下渐变完全相同（`rgb(15,10,30)→rgb(109,40,217)`），
+  白按钮配 `#6d28d9` 紫字对比 **7.10:1**、标题白字对最不利底色 **7.10:1**、ghost **19.40:1** → 合格。
+  结论：全局白色扫描要排除已知固定深色区（与 `WorkflowCanvas`/`Timeline` 同类）。
+
+**未部署**：`admin`（有 2 个提交待上线：磁盘面板 `3b9d131`、Vite 分包 `5dbb5c5`；生产 `admin/dist` 停在
+10-23）。`deploy.md` 流程只覆盖 frontend+backend，且 admin 本就是旧的、不动不引入回归 → 留作独立决策。
+服务器上 16:17 传的那两个含陈旧扁平树的 `backend.zip`/`frontend.zip` 已删除，避免以后误用。
+
 ## 2026-11-26 收工（当日 2 个提交已推送；远端 main = `65c864a`，工作区干净，未推送 0）
 
 **今天做的不是页面批次，是一次后端能力改造**：Agnes 生图多线路（第0步 Provider 抽象 + 第1步 故障转移）。
