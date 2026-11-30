@@ -462,10 +462,19 @@ export default function WorkflowCanvas({ workflow, selectedIds, onSelect, onChan
                   onClick={(e) => { e.stopPropagation(); removeNodes([n.id]); }}
                 ><DeleteOutlined /></span>
               </div>
-              {/* body preview */}
-              <div style={{ position: 'relative', height: NODE_BODY_H, background: n.type === 'text' ? '#f3f0ff' : '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6 }}>
+              {/* body preview
+                  2026-11-30 修一个「每个新建文字节点在画布里都看不见」的真 bug：
+                  Editor.tsx:54 给新文字节点的默认 text_color 是 '#FFFFFF'（白），
+                  而后端渲染 canvas.service.ts:604/776 的 textColor 兜底也是 '#FFFFFF'
+                  —— 也就是真实产物是「白字叠在视频上」。但这里预览底色原本写死浅紫 #f3f0ff，
+                  与合成语义完全相反，于是默认状态下白字压浅白底 = 预览里一个字都看不到。
+                  现在文字节点与其它节点用同一个深色舞台（近似"叠在视频上"的效果），
+                  并把字色兜底从旧品牌紫 #7c3aed 改成与后端一致的 #fff。
+                  加一层极淡阴影：万一用户真的选了接近舞台的深色字，预览仍能看出轮廓 ——
+                  而这恰好也如实提示他「这个颜色叠在深色视频上会看不清」。 */}
+              <div style={{ position: 'relative', height: NODE_BODY_H, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6 }}>
                 {n.type === 'text' ? (
-                  <div style={{ color: n.params?.text_color || '#7c3aed', fontSize: 13, fontWeight: 600, textAlign: 'center', maxHeight: '100%', overflow: 'hidden', wordBreak: 'break-all', lineHeight: 1.3, padding: 4 }}>
+                  <div style={{ color: n.params?.text_color || '#fff', fontSize: 13, fontWeight: 600, textAlign: 'center', maxHeight: '100%', overflow: 'hidden', wordBreak: 'break-all', lineHeight: 1.3, padding: 4, textShadow: '0 1px 2px rgba(255,255,255,0.18), 0 0 6px rgba(0,0,0,0.55)' }}>
                     {n.params?.text || '点击右侧面板输入文字'}
                   </div>
                 ) : n.source?.url ? (
