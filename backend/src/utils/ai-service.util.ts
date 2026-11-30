@@ -2496,7 +2496,7 @@ export class AIServiceUtil {
   /** Chat completion using configured LLM provider */
   async chatCompletion(
     messages: Array<{ role: string; content: string }>,
-    options?: { temperature?: number; maxTokens?: number; model?: string },
+    options?: { temperature?: number; maxTokens?: number; model?: string; enableThinking?: boolean },
   ): Promise<string> {
     // 显式指定模型（不走降级链，调用方负责兜底）——用于批量机械任务指定快模型
     if (options?.model) {
@@ -2527,16 +2527,24 @@ export class AIServiceUtil {
     if (provider === 'aliyun') {
       const key = await this.getApiKey('tongyi_api_key');
       if (key) {
-        this.logger.log('Using 阿里云 Qwen3.8-Flash (forced) for chat');
-        try {
-          return await this.chatWithOpenAI(
-            key,
-            'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
-            'qwen3.8-flash',
-            messages,
-            options,
-          );
-        } catch (err: any) { this.logger.warn(`Qwen3.8-Flash failed: ${err.message}`); }
+        // 2026-11-30：原这里单点写死 qwen3.8-flash，该模型免费额度已耗尽（实测 403
+        // "Free quota exhausted"），一旦枯竭整条 forced 路径直接失效。改成小链逐个试。
+        // 顺序同 auto 链：qwen3.8-max-0902 在默认 max_tokens 下实测可用，放首位。
+        const forced = ['qwen3.8-max-0902', 'qwen4-max', 'qwen3.8-flash'];
+        let lastErr: any;
+        for (const modelId of forced) {
+          try {
+            this.logger.log(`Using 阿里云 ${modelId} (forced) for chat`);
+            return await this.chatWithOpenAI(
+              key,
+              'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+              modelId,
+              messages,
+              options,
+            );
+          } catch (err: any) { lastErr = err; this.logger.warn(`阿里云 forced ${modelId} failed: ${err.message}`); }
+        }
+        if (lastErr) throw lastErr;
       }
     } else if (provider === 'volcengine') {
       const key = await this.getApiKey('volcengine_api_key');
@@ -2602,7 +2610,16 @@ export class AIServiceUtil {
     const deepseekKey = await this.getApiKey('deepseek_api_key');
 
     if (aliyunKey) {
-      const aliyunModels = ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.8-27b', 'qwen3.8-max', 'qwen3.8-2.4t-a95b'];
+      // 2026-11-30 实测排序依据（真实「漫画人物解析模板」prompt，677 字符，要求 8 人 × 9 字段）：
+      //   qwen3.8-max-0902：现有默认 max_tokens=2000 下即可产出合法 JSON（6 人物）→ 放首位
+      //   qwen4-max：是推理模型，2000 会被 reasoning 吃掉 1908，只剩 170 字符 → 人物 0；
+      //              关掉 thinking 也一样 finish=length，返回**非空的截断内容**，
+      //              会绕过下面 chatWithOpenAI 的「空内容才降级」守卫，直接撞上「JSON 解析失败」。
+      //              实测 cap≥8000 才稳定（6 人物），所以它只在调用方给了足够 maxTokens 时才有意义。
+      //   其余 5 个 qwen3.8/3.7 当时全部 403 Free quota exhausted；智谱 glm-5.2 实测 429 余额不足。
+      // DashScope 免费额度**按模型分别计**，所以别的模型 403 不代表这两个也没有。
+      // 已枯竭的那些保留在链尾：你充值或额度重置后会自动重新生效，无需再改代码。
+      const aliyunModels = ['qwen3.8-max-0902', 'qwen4-max', 'qwen3.8-flash', 'qwen3.7-flash', 'qwen3.8-27b', 'qwen3.8-max', 'qwen3.8-2.4t-a95b'];
       for (const modelId of aliyunModels) {
         try {
           return await this.chatWithOpenAI(aliyunKey, 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', modelId, messages, options);
@@ -2658,17 +2675,26 @@ export class AIServiceUtil {
     url: string,
     model: string,
     messages: Array<{ role: string; content: string }>,
-    options?: { temperature?: number; maxTokens?: number },
+    options?: { temperature?: number; maxTokens?: number; enableThinking?: boolean },
   ): Promise<string> {
     try {
+      const payload: Record<string, unknown> = {
+        model,
+        messages,
+        temperature: options?.temperature ?? 0.7,
+        max_tokens: options?.maxTokens ?? 2000,
+      };
+      // 2026-11-30：现在还有免费额度的两个 qwen 都是**推理模型**，thinking 会把一次
+      // 结构化抽取拖到 ~100s（实测 qwen3.8-max-0902 开思考 100s / 关思考 26.8s，
+      // 两者都能产出合法的 6 人物 JSON）。关掉快 4 倍。
+      // ⚠️ 只在 DashScope 兼容模式上发这个参数：z.ai / deepseek / volc / openai 的
+      //    chat/completions 不认 enable_thinking，多传字段有被 400 拒掉的风险。
+      if (typeof options?.enableThinking === 'boolean' && url.includes('dashscope.aliyuncs.com')) {
+        payload.enable_thinking = options.enableThinking;
+      }
       const response = await axios.post(
         url,
-        {
-          model,
-          messages,
-          temperature: options?.temperature ?? 0.7,
-          max_tokens: options?.maxTokens ?? 2000,
-        },
+        payload,
         {
           headers: {
             Authorization: `Bearer ${apiKey}`,

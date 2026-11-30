@@ -250,7 +250,15 @@ export class ComicStudioService {
   }
 
   private async llmJson(prompt: string, temperature = 0.4): Promise<any> {
-    const raw = await this.aiService.chatCompletion([{ role: 'user', content: prompt }], { temperature });
+    // maxTokens 必须给足：这些调用都要求「最多 8 个人物 × 9 个字段」的大 JSON。
+    // 2026-11-30 实测 chatWithOpenAI 的默认 2000 对推理模型不够 —— qwen4-max 会把
+    // 1908/2000 花在 reasoning 上，只剩 170 字符，输出被拦腰截断；而截断后的内容**非空**，
+    // 骗过了「空内容才降级」的守卫，用户于是看到误导性的「模型输出 JSON 解析失败」。
+    // enableThinking:false —— 实测 qwen3.8-max-0902 开思考 ~100s、关思考 ~27s，
+    // 两者都能产出合法的 6 人物 JSON；这类结构化抽取不需要长推理。
+    const raw = await this.aiService.chatCompletion([{ role: 'user', content: prompt }], {
+      temperature, maxTokens: 8000, enableThinking: false,
+    });
     const match = raw.match(/\{[\s\S]*\}/);
     if (!match) throw new BadRequestException('模型未返回有效 JSON，请重试');
     try { return JSON.parse(match[0]); } catch { throw new BadRequestException('模型输出 JSON 解析失败，请重试'); }

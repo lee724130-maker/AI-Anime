@@ -64,9 +64,13 @@ export const API_KEY_KEYS: ApiKeyEntry[] = [
         { id: 'wanx-i2i-2-5', name: '通义万相 2.5', priority: 2 },
       ],
       text: [
-        { id: 'qwen3.8-flash', name: 'Qwen3.8-Flash', priority: 1 },
-        { id: 'qwen3.7-flash', name: 'Qwen3.7-Flash', priority: 2 },
-        { id: 'qwen3.8-27b',   name: 'Qwen3.8-27B',   priority: 3 },
+        // 2026-11-30：qwen4-max 实测可用（有免费额度、能产出合法 JSON、约 5.4s）；
+        // 下面原有三个 qwen 当时全部 403 Free quota exhausted，故把它排到最前。
+        { id: 'qwen4-max',        name: 'Qwen4-Max',        priority: 1 },
+        { id: 'qwen3.8-max-0902', name: 'Qwen3.8-Max-0902', priority: 2 },
+        { id: 'qwen3.8-flash', name: 'Qwen3.8-Flash', priority: 3 },
+        { id: 'qwen3.7-flash', name: 'Qwen3.7-Flash', priority: 4 },
+        { id: 'qwen3.8-27b',   name: 'Qwen3.8-27B',   priority: 5 },
       ],
     },
   },
