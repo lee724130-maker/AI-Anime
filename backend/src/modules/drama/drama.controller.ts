@@ -12,6 +12,16 @@ export class DramaController {
     return this.dramaService.list(req.user.id, page || 1, limit || 20);
   }
 
+  /**
+   * 制片看板聚合（只读）。
+   * ⚠️ 声明位置有讲究：必须在文件末尾的 `@Get(':id')` 之前，
+   * 否则 Nest 会把 "board" 当成 :id 传进 ParseIntPipe，直接 400。
+   */
+  @Get('board')
+  board(@Req() req, @Query('limit') limit: number) {
+    return this.dramaService.getBoard(req.user.id, limit ? Number(limit) : 100);
+  }
+
   @Post()
   create(@Req() req, @Body() body: Partial<{
     title: string; description: string; outline: string;
