@@ -23,6 +23,12 @@ const CLEANUP_LOCK_TTL_SEC = 3 * 60 * 60;
  * - deletes stale unreferenced result files (canvas_result_/viral_result_/scene/upload/...) older than 30 days
  * - files referenced by ANY table (projects/templates/media/drama assets) are NEVER deleted
  *
+ * ⚠️ 维护警告：下面 collectReferenced() 那条 UNION 是**手写的表.列清单**。
+ *    将来新增任何存 /static/ 路径的表或列，必须同时加进那条 UNION，
+ *    否则那些文件满 30 天后会被当成孤儿**静默删除**（不报错、不可恢复）。
+ *    自检命令：`node tools/cleanup-coverage-check.cjs`（全库扫一遍有没有漏登记的列，退出码非 0 即有漏）。
+ *    2026-11-30 实测：当前存有 /static/ 的 15 个列全部已覆盖，风险列 0。
+ *
  * 2026-10-29：定时从构造器里的裸 setInterval 迁到 ScheduleModule（停机自动回收），
  * 首轮从「构造时就跑」改成「启动后 30s 再跑」——原来的写法会在应用还没起完、
  * TypeORM 还在建表/跑迁移的时候就抢 DB，属于无谓撞车。
@@ -150,43 +156,56 @@ export class CleanupService {
   private async collectReferenced(): Promise<{ files: Set<string>; dirs: Set<string> }> {
     const files = new Set<string>();
     const dirs = new Set<string>();
+    /* ⚠️ 每个分支都必须显式 COLLATE —— 2026-11-30 修掉一个静默了很久的真 bug。
+       现象：后端启动日志一直有
+         [CleanupService] 磁盘空间检查失败，已跳过本轮清理: Illegal mix of collations for operation 'UNION'
+       也就是磁盘自动清理**从来没真正跑过**（生产同样如此）。
+       根因（实测复现 ERROR 1271）：库里 17 张表里 16 张是 utf8mb4_0900_ai_ci，
+       唯独后期为漫画工作室建的 comic_projects 是 utf8mb4_unicode_ci，
+       而它的 export_url / characters 也在这个 UNION 里 → MySQL 拒绝混合排序规则。
+       为什么这里给**所有**分支都加 COLLATE，而不是只加出错那两个：
+       只修那两个的话，将来任何一张新表用了别的排序规则就会再次静默打断清理（和这次一样难发现）。
+       显式统一之后，这条查询对表级排序规则的漂移免疫。
+       注：所有被选列都是 utf8mb4 字符集（实测非默认 collation 的列只存在于 comic_projects），
+       所以统一到 utf8mb4_0900_ai_ci 是安全的，不涉及任何 DDL 与数据改写。 */
     const rows: Array<{ v: string | null }> = await this.dataSource.query(`
-      SELECT url AS v FROM media_files WHERE url LIKE '%/static/%'
-      UNION SELECT result_url FROM canvas_projects WHERE result_url LIKE '%/static/%'
-      UNION SELECT nodes FROM canvas_projects WHERE nodes LIKE '%/static/%'
-      UNION SELECT nodes FROM canvas_templates WHERE nodes LIKE '%/static/%'
-      UNION SELECT result_url FROM viral_projects WHERE result_url LIKE '%/static/%'
-      UNION SELECT scenes FROM viral_projects WHERE scenes LIKE '%/static/%'
-      UNION SELECT media_refs FROM viral_projects WHERE media_refs LIKE '%/static/%'
-      UNION SELECT reference_url FROM viral_templates WHERE reference_url LIKE '%/static/%'
-      UNION SELECT reference_frames FROM viral_templates WHERE reference_frames LIKE '%/static/%'
-      UNION SELECT video_url FROM drama_episodes WHERE video_url LIKE '%/static/%'
-      UNION SELECT video_url FROM drama_segments WHERE video_url LIKE '%/static/%'
-      UNION SELECT video_url FROM drama_segment_candidates WHERE video_url LIKE '%/static/%'
-      UNION SELECT image_url FROM drama_assets WHERE image_url LIKE '%/static/%'
-      UNION SELECT image_url FROM global_assets WHERE image_url LIKE '%/static/%'
-      UNION SELECT video_url FROM global_assets WHERE video_url LIKE '%/static/%'
-      UNION SELECT audio_url FROM global_assets WHERE audio_url LIKE '%/static/%'
-      UNION SELECT result_url FROM editor_projects WHERE result_url LIKE '%/static/%'
-      UNION SELECT timeline FROM editor_projects WHERE timeline LIKE '%/static/%'
-      UNION SELECT video_url FROM video_tasks WHERE video_url LIKE '%/static/%'
-      UNION SELECT cover_url FROM video_tasks WHERE cover_url LIKE '%/static/%'
-      UNION SELECT reference_image FROM video_tasks WHERE reference_image LIKE '%/static/%'
-      UNION SELECT job_data FROM video_tasks WHERE job_data LIKE '%/static/%'
-      UNION SELECT output_data FROM generation_tasks WHERE output_data LIKE '%/static/%'
-      UNION SELECT input_data FROM generation_tasks WHERE input_data LIKE '%/static/%'
-      UNION SELECT cover_url FROM generation_tasks WHERE cover_url LIKE '%/static/%'
-      UNION SELECT video_url FROM showcase_works WHERE video_url LIKE '%/static/%'
-      UNION SELECT cover_url FROM showcase_works WHERE cover_url LIKE '%/static/%'
-      UNION SELECT cover_url FROM activities WHERE cover_url LIKE '%/static/%'
-      UNION SELECT cover_url FROM feature_releases WHERE cover_url LIKE '%/static/%'
-      UNION SELECT avatar_url FROM characters WHERE avatar_url LIKE '%/static/%'
-      UNION SELECT reference_image_anime FROM characters WHERE reference_image_anime LIKE '%/static/%'
-      UNION SELECT reference_image_realistic FROM characters WHERE reference_image_realistic LIKE '%/static/%'
+      SELECT url COLLATE utf8mb4_0900_ai_ci AS v FROM media_files WHERE url LIKE '%/static/%'
+      UNION SELECT result_url COLLATE utf8mb4_0900_ai_ci FROM canvas_projects WHERE result_url LIKE '%/static/%'
+      UNION SELECT nodes COLLATE utf8mb4_0900_ai_ci FROM canvas_projects WHERE nodes LIKE '%/static/%'
+      UNION SELECT nodes COLLATE utf8mb4_0900_ai_ci FROM canvas_templates WHERE nodes LIKE '%/static/%'
+      UNION SELECT result_url COLLATE utf8mb4_0900_ai_ci FROM viral_projects WHERE result_url LIKE '%/static/%'
+      UNION SELECT scenes COLLATE utf8mb4_0900_ai_ci FROM viral_projects WHERE scenes LIKE '%/static/%'
+      UNION SELECT media_refs COLLATE utf8mb4_0900_ai_ci FROM viral_projects WHERE media_refs LIKE '%/static/%'
+      UNION SELECT reference_url COLLATE utf8mb4_0900_ai_ci FROM viral_templates WHERE reference_url LIKE '%/static/%'
+      UNION SELECT reference_frames COLLATE utf8mb4_0900_ai_ci FROM viral_templates WHERE reference_frames LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM drama_episodes WHERE video_url LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM drama_segments WHERE video_url LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM drama_segment_candidates WHERE video_url LIKE '%/static/%'
+      UNION SELECT image_url COLLATE utf8mb4_0900_ai_ci FROM drama_assets WHERE image_url LIKE '%/static/%'
+      UNION SELECT image_url COLLATE utf8mb4_0900_ai_ci FROM global_assets WHERE image_url LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM global_assets WHERE video_url LIKE '%/static/%'
+      UNION SELECT audio_url COLLATE utf8mb4_0900_ai_ci FROM global_assets WHERE audio_url LIKE '%/static/%'
+      UNION SELECT result_url COLLATE utf8mb4_0900_ai_ci FROM editor_projects WHERE result_url LIKE '%/static/%'
+      UNION SELECT timeline COLLATE utf8mb4_0900_ai_ci FROM editor_projects WHERE timeline LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM video_tasks WHERE video_url LIKE '%/static/%'
+      UNION SELECT cover_url COLLATE utf8mb4_0900_ai_ci FROM video_tasks WHERE cover_url LIKE '%/static/%'
+      UNION SELECT reference_image COLLATE utf8mb4_0900_ai_ci FROM video_tasks WHERE reference_image LIKE '%/static/%'
+      UNION SELECT job_data COLLATE utf8mb4_0900_ai_ci FROM video_tasks WHERE job_data LIKE '%/static/%'
+      UNION SELECT output_data COLLATE utf8mb4_0900_ai_ci FROM generation_tasks WHERE output_data LIKE '%/static/%'
+      UNION SELECT input_data COLLATE utf8mb4_0900_ai_ci FROM generation_tasks WHERE input_data LIKE '%/static/%'
+      UNION SELECT cover_url COLLATE utf8mb4_0900_ai_ci FROM generation_tasks WHERE cover_url LIKE '%/static/%'
+      UNION SELECT video_url COLLATE utf8mb4_0900_ai_ci FROM showcase_works WHERE video_url LIKE '%/static/%'
+      UNION SELECT cover_url COLLATE utf8mb4_0900_ai_ci FROM showcase_works WHERE cover_url LIKE '%/static/%'
+      UNION SELECT cover_url COLLATE utf8mb4_0900_ai_ci FROM activities WHERE cover_url LIKE '%/static/%'
+      UNION SELECT cover_url COLLATE utf8mb4_0900_ai_ci FROM feature_releases WHERE cover_url LIKE '%/static/%'
+      UNION SELECT avatar_url COLLATE utf8mb4_0900_ai_ci FROM characters WHERE avatar_url LIKE '%/static/%'
+      UNION SELECT reference_image_anime COLLATE utf8mb4_0900_ai_ci FROM characters WHERE reference_image_anime LIKE '%/static/%'
+      UNION SELECT reference_image_realistic COLLATE utf8mb4_0900_ai_ci FROM characters WHERE reference_image_realistic LIKE '%/static/%'
       -- 漫画工作室产物：export_url 指向导出 zip，characters(JSON) 内含设定本 sheet_*.png。
       -- 不收集这两项会在启用 comic-* 目录清理后误删活跃项目的设定本/导出包。
-      UNION SELECT export_url FROM comic_projects WHERE export_url LIKE '%/static/%'
-      UNION SELECT characters FROM comic_projects WHERE characters LIKE '%/static/%'
+      -- 这两列正是当初把整条查询打挂的元凶（comic_projects 表排序规则是 utf8mb4_unicode_ci）。
+      UNION SELECT export_url COLLATE utf8mb4_0900_ai_ci FROM comic_projects WHERE export_url LIKE '%/static/%'
+      UNION SELECT characters COLLATE utf8mb4_0900_ai_ci FROM comic_projects WHERE characters LIKE '%/static/%'
     `);
     for (const r of rows) {
       if (!r || !r.v) continue;
