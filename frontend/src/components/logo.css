@@ -1,0 +1,42 @@
+/* =============================================================================
+   Logo 共用组件样式 · 2026-11-30（批次J 共用组件轮）
+   作用域：.lg- 前缀。Logo 被 AppHeader / AppShell / User 页三处使用，
+   所以颜色必须由**本组件自带 CSS** 提供，不能挂任何单页作用域。
+
+   注意（改动前确认过）：admin 后台**不使用**这个组件（早前 grep 命中的
+   admin/Dashboard 是 `<Logo` 匹配到 `<LogoutOutlined` 前缀造成的假阳性），
+   admin 有自己独立的一套 token 且没有 --grad-brand，所以这里不受影响。
+
+   修掉的缺陷：
+     🔴 字标渐变写死旧品牌紫 `#7c3aed → #a855f7`，与全站 --grad-brand 不同色。
+        这是站标，出现在顶栏、侧栏、用户页 —— 门面元素自成一色必须统一。
+        （批次C 已把登录/注册的「粉紫字标」统一到 --grad-brand，这是同一类问题的收尾。）
+
+   实现说明：SVG 的 <linearGradient> 拿不到 CSS 的 linear-gradient() 值，
+   所以这里把 --grad-brand 的三段停靠色**显式镜像**成两个变量，并在文件头注明
+   「改 --grad-brand 要同步改这里」，避免以后两处悄悄分叉。
+   ============================================================================= */
+
+/* 与 styles/tokens.css 的 --grad-brand 停靠色保持一致（浅色：#6c5ce7 → #8b7bf0 → #a5b4fc） */
+:root {
+  --lg-stop-1: #6c5ce7;
+  --lg-stop-2: #8b7bf0;
+  --lg-stop-3: #a5b4fc;
+}
+
+/* 暗色：#6366f1 → #818cf8 → #a5b4fc */
+[data-theme=dark] {
+  --lg-stop-1: #6366f1;
+  --lg-stop-2: #818cf8;
+  --lg-stop-3: #a5b4fc;
+}
+
+.lg-mark {
+  display: block;
+  flex: none;
+}
+
+/* 白色播放三角：压在饱和渐变面上，两种主题都必须保持纯白，不能跟随主题文字色 */
+.lg-glyph {
+  fill: #fff;
+}

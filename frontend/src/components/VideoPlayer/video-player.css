@@ -1,0 +1,128 @@
+/* =============================================================================
+   VideoPlayer 共用组件样式 · 2026-11-30（批次J）
+   作用域：.vply- 前缀（避开 Viral 项目详情里 VideoPreview 用的 .vpv-，两者不是一回事）。
+   目前被 Video/Detail.tsx 使用；组件自带样式，任何页面用它都能拿到同一套观感。
+
+   业务逻辑零改动：loading / error 状态、onLoadedData / onError、onDownload、
+   controlsList="nodownload"、width/poster/src 传参全部不动。
+
+   改了什么：
+     1. 两处 antd Card（错误态卡 + 主卡）→ .vply-card 令牌卡。
+        主卡原本是 `borderRadius:12 + styles.body padding:0`，靠全局 index.css 的
+        `[data-theme=dark] .ant-card{background:#1e293b!important}` 兜暗色，
+        与已改造页面的 --card(#151f2e) 差一档、层级平 → 换成统一令牌卡后自然对齐。
+     2. 内联布局（position/inset/flex/padding/字号）全部收进类。
+   有意保留的固定色（不是漏改）：
+     · .vply-stage 的 #000 —— 视频信箱留黑，两种主题都该是黑的。
+     · .vply-loading 的 rgba(0,0,0,.8) 与 .vply-badge 的 rgba(0,0,0,.6)+#fff ——
+       它们浮在**视频画面**上，画面内容不受主题控制，所以遮罩与文字必须固定为
+       「深底 + 白字」；改成主题令牌会在浅色主题下变成白字压浅色画面。
+   ============================================================================= */
+
+.vply-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+/* 错误态：原 Card + 内联 textAlign/padding → 令牌舞台 */
+.vply-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: 40px var(--sp-4);
+  text-align: center;
+}
+.vply-error .ant-empty-description { color: var(--text-muted); }
+
+.vply-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  background-image: var(--grad-sheen);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-md);
+  font-weight: 620;
+  color: var(--text);
+}
+.vply-hd__acts { display: flex; align-items: center; gap: var(--sp-2); }
+
+/* 视频舞台（有意固定深色） */
+.vply-stage {
+  position: relative;
+  background: #000;
+  overflow: hidden;
+}
+.vply-player {
+  max-height: 600px;
+  display: block;
+  margin: 0 auto;
+}
+.vply-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, .8);
+}
+.vply-badge {
+  position: absolute;
+  top: var(--sp-3);
+  left: var(--sp-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: var(--fs-md);
+  color: #fff;
+  background: rgba(0, 0, 0, .6);
+  pointer-events: none;
+}
+
+.vply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.vply-foot__note { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 空态（无 src）也走令牌，不再裸 Empty 贴底 */
+.vply-empty {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  padding: var(--sp-6);
+  background: var(--card);
+  background-image: var(--grad-stage);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.vply-empty .ant-empty-description { color: var(--text-muted); }
+
+/* ---------- 主题补层级 ---------- */
+[data-theme=light] .vply-card {
+  border-color: #e2e7f2;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 14px 32px -24px rgba(16, 24, 40, .26);
+}
+[data-theme=dark] .vply-card {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+@media (max-width: 640px) {
+  .vply-player { max-height: 420px; }
+}

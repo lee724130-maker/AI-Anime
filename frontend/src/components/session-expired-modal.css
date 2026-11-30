@@ -1,0 +1,35 @@
+/* =============================================================================
+   SessionExpiredModal 共用组件样式 · 2026-11-30（批次J）
+   作用域：.sem- 前缀。组件渲染在 Modal（portal，在页面根之外），
+   所以类名必须自作用域，绝不写成 .某页-root .sem-xxx，否则弹窗里全部丢样式。
+
+   修掉的真实 bug（不只是"把内联搬进 CSS"）：
+     🔴 封禁图标原本写 `color: 'var(--error, #ff4d4f)'`，但**全站从未定义过 --error**
+        （实测 grep 定义命中数 = 0；正确的危险色令牌叫 --danger）。
+        后果：这个 var 永远解析失败、永远走 fallback，也就是颜色一直**写死在旧红 #ff4d4f**，
+        暗色下本该用更亮的 --danger #f87171 才够对比 —— 令牌从来没生效过。
+        → 改用 var(--danger)。
+     · 告警图标原写 `var(--warning, #faad14)`：--warning 确实有定义（浅 #f59e0b / 暗 #fbbf24），
+       所以走的是真令牌，但那个 fallback 是永远不会用的死代码 → 一并清掉。
+
+   这个弹窗是"会话过期 / 账号被封"的全局兜底提示，出现在任何页面，
+   所以颜色跟随主题令牌（而不是像视频遮罩那样固定）才有意义。
+   ============================================================================= */
+
+.sem-icon {
+  margin-right: var(--sp-2);
+}
+
+.sem-icon--banned {
+  color: var(--danger);
+}
+
+.sem-icon--expired {
+  color: var(--warning);
+}
+
+.sem-body {
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
