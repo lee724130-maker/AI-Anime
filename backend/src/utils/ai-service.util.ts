@@ -891,6 +891,8 @@ export class AIServiceUtil {
   private agnesSerialByLane = new Map<string, Promise<unknown>>();
   /** laneId → 该线路上已排队（含正在执行）的任务数，用于「挑最闲的线路」做负载分担 */
   private agnesLanePending = new Map<string, number>();
+  /** 平票轮转计数器（见 agnes-image-lanes.ts 的 pickAgnesImageLane 注释） */
+  private agnesPickSeq = 0;
 
   private withAgnesSerial<T>(laneId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.agnesSerialByLane.get(laneId) ?? Promise.resolve();
@@ -939,6 +941,8 @@ export class AIServiceUtil {
       lanes,
       Object.fromEntries(lanes.map((l) => [l.id, this.lanePending(l.id)])),
       (id) => this.isLaneOnCooldown(id),
+      // 平票时轮流派给不同线路；否则相等排队数永远判给 lanes[0]（CN），国际站吃不到活
+      this.agnesPickSeq++,
     );
     const order = agnesLaneAttemptOrder(lanes, first);
 
