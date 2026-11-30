@@ -100,6 +100,99 @@
 跨页统一项：11 处 antd `color="purple"`（#722ed1 系，与 `--primary` 不同源）、
 12 个 emoji 当状态图标（✅⏳❌✘，不受主题控制）。
 
+### K-4 Agnes 双线路实测与平票修复 `94ef669`
+
+用户给了第二把 key（国际站），跑零成本鉴权矩阵（**发空 prompt，只触发鉴权/参数校验，不出图不计费**）：
+
+| | CN `api.agnes-ai.cn` | INTL `apihub.agnes-ai.com` |
+|---|---|---|
+| 国内 key | ✅ 400「prompt 不能为空」= 鉴权通过 | ❌ 401 Invalid token |
+| 国际 key | ❌ 401 无效的令牌 | ✅ 400「prompt is required」= 鉴权通过 |
+| 伪造 key（基线） | 401 | 401 |
+
+**两把 key 被地域绑死**，各只在自己域名有效 → 确实是两个独立账号，多线路前提成立。
+`/v1/models` 实测两边都有 2.5-flash / 2.1-flash（国际站还多一个 2.0）。
+
+N=4 并发对照实验：
+
+| 轮次 | 墙钟 | 分配 | 429/失败 |
+|---|---|---|---|
+| A 单线路（现状） | 36.2s | CN 4/4 | 0 |
+| B 双线路·修复前 | 28.7s | **CN 3 : INTL 1** | 0 |
+| B 双线路·修复后 | **25.7s** | **CN 2 : INTL 2** | 0 |
+
+**抓到 `pickAgnesImageLane` 的分配偏置**：旧实现用严格小于 `pending[cur] < pending[best]`，
+而 `lanes` 顺序固定 `[cn, intl]` —— 两线路排队数相等时 `intl < cn` 恒为假，
+**所有平票都判给 CN**，第二个账号几乎吃不到活。改为「先求最小负载，再在并列者中按递增 seq 轮转」，
+负载仍优先于轮转，单线路时取模恒为 cn（未配第二把 key 的行为与改造前完全一致）。
+加速比 1.26x → **1.41x**；到不了 2x 是因为实测国际站每张慢约 5s（服务器在国内、跨境延迟），
+墙钟下界 = 两条泳道各自串行之和的较大者 ≈ 25s，与实测 25.7s 吻合。
+
+🔴 **同时补上 `tools/agnes-lanes-check.cjs`（31 项断言）**：2026-11-25 那次线路改造当时写了
+38 项断言，但脚本只放在 Temp、**从未进仓库**，等于这段分配逻辑一直零回归保护。
+
+⚠️ **更正旧笔记**：Agnes 生图实测 **8~17 秒/张**，不是"4~5 分钟/张"（那是视频/多步流水线的数）。
+
+### K-5 「生成人物」报错修复 `eb4f2a0`（用户报 401 + 未返回有效 JSON）
+
+根因**不是 key、不是 Agnes**：
+```
+5× 阿里云 qwen3.8/3.7 → 403 Free quota exhausted
+智谱 glm-5.2          → 429 Insufficient balance
+→ chatCompletion 全失败时 return ''（ai-service.util.ts:2649，不抛错）
+→ llmJson 匹配不到 {} → 400「模型未返回有效 JSON，请重试」
+```
+真话只写进 `logger.warn`，用户看到"请重试"于是反复点。另：`deepseek/openai/volcengine_api_key`
+在 `system_configs` 里**根本不存在**，所以 `model_configs` 中 priority 7/8 的两个 deepseek 永远不会被调用。
+
+**关键机制：DashScope 免费额度按模型分别计**，扫 13 个候选后只有
+`qwen4-max` 与 `qwen3.8-max-0902` 仍是 200 → **不用充值也能修好**。
+
+用库里真实「漫画人物解析模板」(383 字符) + 真实大纲拼成 677 字符 prompt 实测（要求 8 人 × 9 字段）：
+
+| 模型 | max_tokens=2000（代码现值） | 8000 |
+|---|---|---|
+| qwen4-max | ❌ `finish=length`，**reasoning 吃掉 1908/2000**，只剩 170 字符 → 人物 0；关 thinking 也截断 | ✅ 6 人物 |
+| qwen3.8-max-0902 | ✅ **6 人物，现有默认就够** | ✅ 6 人物 |
+
+🔴 **最阴的坑**：qwen4-max 截断后的内容**非空**，绕过 `chatWithOpenAI`「空内容才抛错降级」的守卫，
+把残缺 JSON 直接交给上层。所以我一开始把它排首位时，3 次真实调用里 2 次失败、成功那次等了 125.8s。
+
+改法三处：① 首位改 `qwen3.8-max-0902`、`qwen4-max` 次之，枯竭的 5 个**保留在链尾**
+（充值或额度重置后自动重新生效，无需再改代码）；② `llmJson` 显式 `maxTokens: 8000`；
+③ `chatWithOpenAI` 新增 `enableThinking` 透传，**只在 URL 含 dashscope.aliyuncs.com 时才发**
+（z.ai/deepseek/火山/openai 不认这个字段，多传有被 400 拒的风险）。
+
+真实接口连跑 3 次的效果：改前 2/3 失败（成功 125.8s）→ 换序+maxTokens 后 3/3 成功但 105/111/135s
+→ 再关 thinking **3/3 成功、21.2/22.5/26.3s（约 5 倍）**，每次识别 6 个人物，最后一轮日志零失败零降级。
+
+**我在这一步自己错了两次**（如实记着，防止以后重走）：
+① 第一次扫模型时把 qwen4-max 判成"JSON 不可用"，其实是**我设的 max_tokens=300 截断**所致；
+② 然后又把 qwen4-max 排到首位，是靠 3 次真实调用里 2 次失败才纠正的。
+只跑一次直连测试这两步都会漏掉 —— 又一次印证「先怀疑自己的测试」。
+
+### 遗留（明天继续）
+
+- **401 仍未复现**（这条链路返回 400）。最可能是登录态过期（无 token 时接口就是 401，今天生产实测过）。待用户给出具体操作/页面。
+- 建议给 `chatWithOpenAI` 加 `finish_reason === 'length'` 判定 —— 现在截断的非空内容不会被识别为失败，
+  这正是上面那个坑的根源。影响所有 LLM 调用，未擅自改。
+- 建议把「provider 额度/余额不足」透到前端，替代误导性的「模型未返回有效 JSON」。
+- 是否在生产启用 Agnes 双线路：需写 `agnes_intl_api_key` + `agnes_intl_api_endpoint=https://apihub.agnes-ai.com/v1/images/generations`，
+  收益 +41% 生图吞吐，代价是国际站账号开始耗配额。**需用户授权**。
+
+## 明天开工（按此顺序）
+
+1. **Drama 子页改造**（批次 K 延续，用户已定"全部子页"）：先做 **Create / Episodes / EditAnalysis**
+   —— 这三个**完全没有 CSS 文件、无作用域 class**（内联 9 / 21 / 26 处），是最大欠债。
+   顺带修三个真 bug：`EpisodeDetail` 轮询 catch 把失败计入完成数、`EditAnalysis` 无离开拦截会静默丢数据、
+   `GlobalAssets` `limit=200` 硬截断无分页。
+2. **跨页统一**：11 处 antd `color="purple"` → 令牌化 Tag；12 个 emoji 状态字符 → 图标 + 令牌色。
+3. 等用户回答上面「遗留」里的 401 复现场景；若授权则做 `finish_reason` 判定与错误信息透出。
+4. 用户定的三件事仍未决：海报 PNG 的 git 交付方式、本地/生产 `feature_releases` 行数差异、
+   `generation_tasks.credits_charged` 语义（实测 `credit_cost=10` 而 `credits_charged=1`，像布尔标志）。
+5. 下次部署需一并处理：跑 `backend/seed-feature-releases.sql` + **手工上传** `promo_cover_rel6.png`
+   （`backend/output/` 被 gitignore，不随 git 走）。
+
 ## 2026-11-30 批次J-1 + 3 项授权修复 + **首次生产上线**（远端 main = `c52d851`）
 
 ### 上线前完成的 5 个提交
