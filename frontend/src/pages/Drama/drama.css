@@ -1,20 +1,27 @@
 /* =============================================================================
-   /drama 短剧工作室（项目列表页）质感改造 · 2026-11-20
-   沿用 /generate 样板 + /tasks 的方向 B：令牌化 + 只换容器。
-   作用域：所有规则以 .drama- 前缀类名书写，只命中本页新增容器；
+   /drama 短剧工作室 —— 制片看板 · 2026-11-30 改造
+   作用域：所有规则以 .drama- 前缀书写，只命中本页容器；
    对 antd 的覆盖一律写成 `.drama-xxx .ant-yyy`，不外溢到其他页面（含 /dashboard）。
-   业务逻辑零改动：接口字段 / state / 删除与跳转事件 / STATUS_MAP 不动。
-   本轮修掉的观感问题：
-     1. 主按钮写死 #7c3aed（与全站品牌渐变 #6c5ce7→#a5b4fc 不同色）→ 改 var(--grad-brand)。
-     2. 状态 Tag 用 `position:absolute; top:160` 硬贴卡片坐标，封面高度一改就错位 → 改贴在封面上。
-     3. 卡片圆角/间距/字号全是内联魔法数字（10/12/8/140/24）→ 全部走令牌刻度。
-     4. 暗色下 antd Card 被 index.css 的 `#1e293b!important` 钉死，与页面底只差一档、层级平
-        → 换成本页令牌卡（--card + --line-strong 边框 + 顶部微高光），不再与全局 !important 打架。
-     5. 封面是 CSS background 简写，图挂了只剩渐变且无 alt → 改真实 img + 兜底占位；
-        并统一套 getUrl()（生产 /static 相对路径才能解析，同仓内 13 个页面的既有写法）。
+   业务逻辑零改动：接口字段 / state / 删除与跳转事件 / STATUS_MAP 未动语义。
+
+   本轮从「顶栏 + 均匀卡片网格」改成「统计条 + 焦点卡 + 阶段泳道」，为的是解决两件事：
+     1. 原页面只渲染一行 status 文字，完全看不出制作进度 → 新增四段流水线（设定图/片段/合成/成片），
+        数据来自新接口 GET /api/drama/board 的真实聚合，不是前端猜的。
+     2. 原页面「看上去没内容」：接口早就返回了 target_style / target_ratio / target_resolution /
+        updated_at，但一个都没渲染 → 现在都上了卡面。
+
+   沿用既有约定（与 detail.css / assets.css / episode-detail.css 同一套写法）：
+     - 全部走 tokens.css 令牌，不写魔法数字；
+     - 卡与页面底用 --card + --line/--line-strong + 顶部微高光拉开层级，
+       不再依赖 index.css 的 !important 覆盖；
+     - 主按钮 var(--grad-brand) + !important 压过 antd 运行时注入；
+     - 响应式只保留 640px 一档，其余交给 auto-fill 栅格。
+   本轮同时修掉的旧观感问题：
+     - .drama-card__cover 里残留的旧品牌粉 rgba(236,72,153,.08) → 换成 --grad-stage 令牌；
+     - 已废弃的 .drama-grid / .drama-card*（本页改版后无人使用）整段移除，不留死规则。
    ============================================================================= */
 
-/* ---------- 骨架：单列，顶栏 + 卡流 ---------- */
+/* ---------- 骨架 ---------- */
 .drama-root {
   display: flex;
   flex-direction: column;
@@ -46,7 +53,7 @@
 .drama-topbar__title { font-size: var(--fs-xl); font-weight: 650; color: var(--text); letter-spacing: .01em; margin: 0 !important; }
 .drama-topbar__sub { font-size: var(--fs-sm); color: var(--text-muted); }
 
-/* 主按钮：品牌渐变 + 发光，替掉写死的 #7c3aed；!important 压过 antd 运行时注入 */
+/* 主按钮：品牌渐变 + 发光；!important 压过 antd 运行时注入 */
 .drama-root .drama-btn-new.ant-btn {
   background: var(--grad-brand) !important;
   border: none !important;
@@ -62,15 +69,289 @@
   box-shadow: var(--glow), var(--shadow-2) !important;
 }
 
-/* ---------- 卡流：等宽自适应栅格（取代 xs/sm/lg 断点魔法数字） ---------- */
-.drama-grid {
+/* ---------- 统计条 ---------- */
+/* 分段之间的"缝隙"用 --line-strong 而不是 --line：
+   浅色下 --line(#e5e7eb) 贴白底几乎看不见，整条统计条会散成六块没有骨架感 */
+.drama-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 1px;
+  background: var(--line-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+.drama-stat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--card);
+  min-width: 0;
+}
+.drama-stat__n {
+  font-size: 22px;
+  font-weight: 680;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+}
+.drama-stat__n i { font-size: var(--fs-md); font-weight: 500; font-style: normal; color: var(--text-muted); }
+.drama-stat__n--txt { font-size: var(--fs-lg); font-weight: 620; }
+.drama-stat__k { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drama-stat__flag {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-3);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.drama-stat__flag[data-tone=info]   { color: var(--info); background: color-mix(in srgb, var(--info) 16%, transparent); }
+.drama-stat__flag[data-tone=danger] { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+
+/* ---------- 焦点卡：最近推进的项目 ---------- */
+/* 封面刻意用竖幅（短剧本体是 9:16 竖屏），比横封更贴合素材、也更有辨识度 */
+.drama-focus {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: var(--sp-5);
+  padding: var(--sp-4);
+  background: var(--card);
+  background-image: var(--grad-stage);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+}
+.drama-focus__cover {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-3);
+  background-image: linear-gradient(150deg, var(--primary-bg), color-mix(in srgb, var(--primary) 12%, transparent));
+}
+.drama-focus__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.drama-focus__cover-ph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--primary);
+  opacity: .3;
+  font-size: 46px;
+}
+.drama-focus__body { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.drama-focus__kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--primary);
+  letter-spacing: .02em;
+}
+.drama-focus__ago { color: var(--text-muted); font-weight: 400; }
+.drama-focus__ago::before { content: "·"; margin: 0 6px; color: var(--line-strong); }
+.drama-focus__title {
+  all: unset;
+  display: block;
+  font-size: var(--fs-2xl);
+  font-weight: 680;
+  color: var(--text);
+  line-height: 1.35;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+  transition: color var(--t-fast) var(--ease);
+}
+.drama-focus__title:hover { color: var(--primary); }
+.drama-focus__title:focus-visible { box-shadow: var(--ring); outline: none; }
+.drama-focus__desc {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.drama-focus__tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.drama-focus__status.ant-tag {
+  margin-inline-end: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+}
+.drama-focus__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-top: auto;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.drama-focus__meter { display: flex; align-items: center; gap: var(--sp-3); flex: 1 1 200px; min-width: 0; }
+.drama-focus__bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.drama-focus__bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: block;
+  border-radius: 999px;
+  background: var(--grad-brand);
+  transition: width var(--t-base) var(--ease);
+}
+.drama-focus__pct {
+  font-size: var(--fs-md);
+  font-weight: 680;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+}
+
+/* ---------- 四段流水线 ---------- */
+.drama-pipe {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.drama-pipe__step { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.drama-pipe__hd { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.drama-pipe__ico { display: inline-flex; color: var(--text-muted); font-size: var(--fs-md); flex: none; }
+.drama-pipe__k {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 数字默认用 --text-secondary（暗色 #a3b1c5，对 --surface-2 约 7:1）；
+   --text-muted 在暗色下实测只有 5.17:1，达标但评审反馈"略显吃力"，故提亮一档。
+   未开始的那一段仍由 [data-off] 降回 --text-muted，用对比度差异表达"还没轮到"。 */
+.drama-pipe__n {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.drama-pipe__track {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.drama-pipe__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 62%, var(--info));
+  transition: width var(--t-base) var(--ease);
+}
+/* 该段全完成：转绿并把图标一起点亮 */
+.drama-pipe__step[data-on] .drama-pipe__fill { background: var(--success); }
+.drama-pipe__step[data-on] .drama-pipe__ico,
+.drama-pipe__step[data-on] .drama-pipe__k { color: var(--success); }
+/* 还没有这一环（总数 0）：**只弱化轨道，标签文字保持可读**。
+   之前给整段加 opacity:.48，评审指出标签会一起变淡、四行糊成一块灰斑，
+   反而分不清"没开始"和"做完了"，故改为只把数字降一档、轨道画成空线。 */
+.drama-pipe__step[data-off] .drama-pipe__n { color: var(--text-muted); font-style: italic; }
+.drama-pipe__step[data-off] .drama-pipe__ico { color: var(--text-muted); }
+.drama-pipe__step[data-off] .drama-pipe__k { color: var(--text-muted); }
+.drama-pipe__step[data-off] .drama-pipe__track {
+  background: repeating-linear-gradient(115deg, var(--surface-3) 0 5px, transparent 5px 10px);
+  border: 1px dashed var(--line-strong);
+  height: 6px;
+}
+.drama-pipe__step[data-off] .drama-pipe__fill { background: transparent; }
+/* 有失败项：未完成的那段轨道染红底，一眼看出卡在哪 */
+.drama-pipe[data-failed] .drama-pipe__step:not([data-on]) .drama-pipe__track {
+  background: color-mix(in srgb, var(--danger) 22%, var(--surface-3));
+}
+.drama-pipe[data-failed] .drama-pipe__step:not([data-on]) .drama-pipe__fill {
+  background: color-mix(in srgb, var(--danger) 70%, var(--warning));
+}
+/* 段间连接线（仅宽版有意义） */
+.drama-pipe__arrow {
+  position: absolute;
+  top: 4px;
+  right: calc(-1 * var(--sp-3) + 1px);
+  width: calc(var(--sp-3) - 2px);
+  height: 1px;
+  background: var(--line-strong);
+}
+/* 紧凑模式（泳道卡）：宽度不够排四列，改 2×2 */
+.drama-pipe--sm { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-3); padding: var(--sp-2); }
+.drama-pipe--sm .drama-pipe__arrow { display: none; }
+
+/* ---------- 泳道 ---------- */
+.drama-lane { display: flex; flex-direction: column; gap: var(--sp-3); }
+.drama-lane__hd { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.drama-lane__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 14%, transparent);
+}
+.drama-lane__dot[data-tone=danger]  { background: var(--danger); color: var(--danger); }
+.drama-lane__dot[data-tone=info]    { background: var(--info); color: var(--info); }
+.drama-lane__dot[data-tone=success] { background: var(--success); color: var(--success); }
+.drama-lane__dot[data-tone=muted]   { background: var(--text-muted); color: var(--text-muted); }
+.drama-lane__ico { display: inline-flex; color: var(--text-secondary); font-size: var(--fs-md); }
+.drama-lane__label { font-size: var(--fs-lg); font-weight: 650; color: var(--text); }
+.drama-lane__count {
+  padding: 0 8px;
+  min-width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 680;
+  color: var(--text-secondary);
+  background: var(--surface-3);
+  font-variant-numeric: tabular-nums;
+}
+.drama-lane__hint { font-size: var(--fs-sm); color: var(--text-secondary); }
+.drama-lane__rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+  /* stretch（默认）保证同排卡片等高；卡内 body 再用 flex 把底部动作推到同一基线 */
+  align-items: stretch;
   gap: var(--sp-4);
 }
 
-/* ---------- 项目卡 ---------- */
-.drama-card {
+/* ---------- 泳道任务卡 ---------- */
+.drama-task {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -82,18 +363,24 @@
   cursor: pointer;
   transition: border-color var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease), transform var(--t-fast) var(--ease);
 }
-.drama-card:hover { border-color: var(--line-strong); transform: translateY(-3px); box-shadow: var(--shadow-3); }
-.drama-card:focus-within { border-color: var(--primary); box-shadow: var(--ring), var(--shadow-2); }
-
-/* 封面：16/10 定比例，图挂了留占位，不再出现空黑块 */
-.drama-card__cover {
+.drama-task:hover { border-color: var(--line-strong); transform: translateY(-3px); box-shadow: var(--shadow-3); }
+.drama-task:focus-within { border-color: var(--primary); box-shadow: var(--ring), var(--shadow-2); }
+/* 无封面时的占位不能是"平灰块"：评审指出它与卡底同色、边界糊成一片。
+   这里给品牌渐变 + 细点阵纹理 + 底部压暗，既表明"还没有素材"，又保持卡片轮廓清晰 */
+.drama-task__cover {
   position: relative;
-  aspect-ratio: 16 / 10;
-  background: var(--surface-3);
-  background-image: linear-gradient(135deg, var(--primary-bg), rgba(236, 72, 153, .08));
+  aspect-ratio: 16 / 9;
+  min-height: 132px;
+  background-color: var(--surface-2);
+  background-image:
+    radial-gradient(circle at 78% 18%, color-mix(in srgb, var(--primary) 26%, transparent), transparent 58%),
+    radial-gradient(rgba(255, 255, 255, .1) 1px, transparent 1px),
+    linear-gradient(150deg, color-mix(in srgb, var(--primary) 14%, var(--surface-2)), var(--surface-3));
+  background-size: auto, 12px 12px, auto;
+  border-bottom: 1px solid var(--line);
   overflow: hidden;
 }
-.drama-card__cover-img {
+.drama-task__media {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -102,22 +389,20 @@
   display: block;
   transition: transform var(--t-base) var(--ease);
 }
-.drama-card:hover .drama-card__cover-img { transform: scale(1.03); }
-.drama-card__cover-ph {
+.drama-task:hover .drama-task__media { transform: scale(1.03); }
+.drama-task__cover-ph {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   color: var(--primary);
-  opacity: .35;
-  font-size: 40px;
+  opacity: .3;
+  font-size: 34px;
 }
-
-/* 状态胶囊：贴在封面右上（原 top:160 硬坐标已废） */
-.drama-card__cover .drama-card__status.ant-tag {
+.drama-task__cover .drama-task__status.ant-tag {
   position: absolute;
-  top: var(--sp-3);
-  right: var(--sp-3);
+  top: var(--sp-2);
+  right: var(--sp-2);
   z-index: 2;
   margin-inline-end: 0;
   padding: 2px 10px;
@@ -126,14 +411,14 @@
   line-height: 1.7;
   backdrop-filter: blur(4px);
 }
-/* 实心胶囊（非透明底），暗色下不会被读成空心；!important 压过 antd 运行时注入 */
-.drama-card .ant-tag-default    { background: color-mix(in srgb, var(--text-secondary) 18%, var(--surface-3)) !important; border-color: var(--line-strong) !important; color: var(--text-secondary) !important; }
-.drama-card .ant-tag-processing { background: color-mix(in srgb, var(--info) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--info) 48%, var(--line)) !important; color: var(--info) !important; }
-.drama-card .ant-tag-success    { background: color-mix(in srgb, var(--success) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--success) 48%, var(--line)) !important; color: var(--success) !important; }
-.drama-card .ant-tag-error      { background: color-mix(in srgb, var(--danger) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--danger) 48%, var(--line)) !important; color: var(--danger) !important; }
+/* 状态胶囊做成实心（非透明底），暗色下不会被读成空心；!important 压过 antd 运行时注入 */
+.drama-task .ant-tag-default    { background: color-mix(in srgb, var(--text-secondary) 18%, var(--surface-3)) !important; border-color: var(--line-strong) !important; color: var(--text-secondary) !important; }
+.drama-task .ant-tag-processing { background: color-mix(in srgb, var(--info) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--info) 48%, var(--line)) !important; color: var(--info) !important; }
+.drama-task .ant-tag-success    { background: color-mix(in srgb, var(--success) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--success) 48%, var(--line)) !important; color: var(--success) !important; }
+.drama-task .ant-tag-error      { background: color-mix(in srgb, var(--danger) 24%, var(--surface-3)) !important; border-color: color-mix(in srgb, var(--danger) 48%, var(--line)) !important; color: var(--danger) !important; }
 
 /* 删除钮：hover 才浮现，避免整页一排红叉；触屏设备常显 */
-.drama-card__del.ant-btn {
+.drama-task__del.ant-btn {
   position: absolute;
   top: 6px;
   left: 6px;
@@ -149,44 +434,69 @@
   opacity: 0;
   transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
-.drama-card:hover .drama-card__del.ant-btn,
-.drama-card:focus-within .drama-card__del.ant-btn { opacity: 1; }
-.drama-card__del.ant-btn:hover { background: var(--danger-bg) !important; border-color: var(--danger) !important; transform: scale(1.06); }
+.drama-task:hover .drama-task__del.ant-btn,
+.drama-task:focus-within .drama-task__del.ant-btn { opacity: 1; }
+.drama-task__del.ant-btn:hover { background: var(--danger-bg) !important; border-color: var(--danger) !important; transform: scale(1.06); }
 @media (hover: none) {
-  .drama-card__del.ant-btn { opacity: 1; }
+  .drama-task__del.ant-btn { opacity: 1; }
 }
 
-/* 卡体 */
-.drama-card__body { display: flex; flex-direction: column; gap: 6px; padding: var(--sp-4); }
-.drama-card__name {
+/* flex:1 + 底部 margin-top:auto，保证同排卡片的「百分比 / 下一步」都贴在同一基线 */
+.drama-task__body { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.drama-task__name {
   font-size: var(--fs-lg);
   font-weight: 620;
   color: var(--text);
   line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 1;
+  line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.drama-card__desc {
+.drama-task__sub {
   font-size: var(--fs-sm);
   color: var(--text-muted);
-  line-height: 1.55;
+  line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-
-/* 元信息：题材 / 集数 / 创建时间（原 Descriptions 边框表格外壳 → 轻胶囊） */
-.drama-card__meta {
+.drama-task__foot {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: auto;
   padding-top: var(--sp-3);
   border-top: 1px solid var(--line);
 }
+.drama-task__pct {
+  font-size: var(--fs-md);
+  font-weight: 680;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.drama-task__next {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), gap var(--t-fast) var(--ease);
+}
+.drama-task__next:hover { background: color-mix(in srgb, var(--primary) 20%, transparent); gap: 8px; }
+.drama-task__next:focus-visible { box-shadow: var(--ring); }
+
+/* ---------- 元信息胶囊（焦点卡复用） ---------- */
 .drama-chip {
   display: inline-flex;
   align-items: baseline;
@@ -201,7 +511,7 @@
 }
 .drama-chip i { font-style: normal; color: var(--text-muted); font-size: var(--fs-xs); }
 
-/* ---------- 空态 / 加载态：带底纹舞台，取代裸 Empty 贴底 ---------- */
+/* ---------- 空态 / 加载态 ---------- */
 .drama-stage {
   display: grid;
   place-items: center;
@@ -213,25 +523,53 @@
   border-radius: var(--r-lg);
 }
 .drama-stage .ant-empty-description { color: var(--text-muted); }
-.drama-stage .ant-btn { margin-top: var(--sp-3); }
+.drama-stage .ant-btn { margin-top: var(--sp-4); }
+.drama-stage--empty .ant-empty { display: flex; flex-direction: column; align-items: center; }
+.drama-empty__title { display: block; font-size: var(--fs-xl); font-weight: 650; color: var(--text); margin-bottom: var(--sp-3); }
+.drama-empty__flow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.drama-empty__flow i {
+  font-style: normal;
+  padding: 3px 12px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.drama-empty__flow em { font-style: normal; color: var(--line-strong); font-size: var(--fs-md); }
 
 /* ---------- 浅色补层级 ---------- */
-[data-theme=light] .drama-card,
+[data-theme=light] .drama-focus,
+[data-theme=light] .drama-task,
+[data-theme=light] .drama-stats,
 [data-theme=light] .drama-stage {
   border-color: #e2e7f2;
   box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 14px 32px -20px rgba(16, 24, 40, .26);
 }
+[data-theme=light] .drama-pipe { background: #f7f8fc; }
+[data-theme=light] .drama-focus__bar { background: #eef1f8; }
 
 /* ---------- 暗色补层级：卡与页面底(--bg #0f172a)拉开 ---------- */
-[data-theme=dark] .drama-card,
+[data-theme=dark] .drama-focus,
+[data-theme=dark] .drama-task,
 [data-theme=dark] .drama-stage {
   border-color: var(--line-strong);
   box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05);
 }
+[data-theme=dark] .drama-stats { border-color: var(--line-strong); }
+[data-theme=dark] .drama-pipe { background: var(--surface-1); border-color: var(--line-strong); }
 
 /* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+  .drama-focus { grid-template-columns: minmax(0, 1fr); }
+  .drama-focus__cover { aspect-ratio: 16 / 9; }
+}
 @media (max-width: 640px) {
-  .drama-grid { grid-template-columns: minmax(0, 1fr); }
-  .drama-topbar { align-items: flex-start; }
   .drama-root { gap: var(--sp-4); }
+  .drama-topbar { align-items: flex-start; }
+  .drama-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drama-lane__rail { grid-template-columns: minmax(0, 1fr); }
+  .drama-lane__hint { display: none; }
+  .drama-pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
