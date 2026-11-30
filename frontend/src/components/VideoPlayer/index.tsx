@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Card, Button, Space, Typography, Empty, Spin } from 'antd';
+import { Button, Typography, Empty, Spin } from 'antd';
 import {
   PlayCircleOutlined,
   DownloadOutlined,
 } from '@ant-design/icons';
+import './video-player.css';   // 共用组件样式（作用域 .vply-，详见文件头注释）
 
 const { Text } = Typography;
 
@@ -26,90 +27,67 @@ export default function VideoPlayer({
   const [error, setError] = useState(false);
 
   if (!src) {
-    return <Empty description="暂无视频" />;
+    return (
+      <div className="vply-empty">
+        <Empty description="暂无视频" />
+      </div>
+    );
   }
 
   if (error) {
     return (
-      <Card style={{ textAlign: 'center', padding: 40 }}>
-        <Empty description="视频加载失败">
-          <Button onClick={() => { setError(false); setLoading(true); }}>
-            重新加载
-          </Button>
-        </Empty>
-      </Card>
+      <div className="vply-card vply-error">
+        <Empty description="视频加载失败" />
+        <Button onClick={() => { setError(false); setLoading(true); }}>
+          重新加载
+        </Button>
+      </div>
     );
   }
 
   return (
-    <Card
-      title={title || '视频预览'}
-      extra={
-        <Space>
+    <div className="vply-card">
+      <div className="vply-hd">
+        <span>{title || '视频预览'}</span>
+        <div className="vply-hd__acts">
           {onDownload && (
             <Button icon={<DownloadOutlined />} size="small" onClick={onDownload}>
               下载
             </Button>
           )}
-        </Space>
-      }
-      style={{ borderRadius: 12, overflow: 'hidden' }}
-      styles={{ body: { padding: 0 } }}
-    >
-      <div style={{ position: 'relative', background: '#000', borderRadius: '0 0 12px 12px', overflow: 'hidden' }}>
+        </div>
+      </div>
+
+      <div className="vply-stage">
         {loading && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'rgba(0,0,0,0.8)',
-              zIndex: 2,
-            }}
-          >
+          <div className="vply-loading">
             <Spin size="large" />
           </div>
         )}
 
         <video
+          className="vply-player"
           src={src}
           poster={poster}
           controls
-          style={{ width, maxHeight: 600, display: 'block', margin: '0 auto' }}
+          /* width 是调用方传入的动态尺寸，只有这一项保留内联 */
+          style={{ width }}
           onLoadedData={() => setLoading(false)}
           onError={() => { setLoading(false); setError(true); }}
           controlsList="nodownload"
         />
 
-        {/* Stylish overlay with title */}
-        <div
-          style={{
-            position: 'absolute',
-            top: 12,
-            left: 12,
-            background: 'rgba(0,0,0,0.6)',
-            color: '#fff',
-            padding: '4px 12px',
-            borderRadius: 6,
-            fontSize: 13,
-            pointerEvents: 'none',
-          }}
-        >
-          <PlayCircleOutlined style={{ marginRight: 6 }} />
+        {/* 浮在视频画面上的标题条：深底白字是有意固定，见 CSS 文件头说明 */}
+        <div className="vply-badge">
+          <PlayCircleOutlined />
           {title || 'AI 动漫短剧'}
         </div>
       </div>
 
-      <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          由 AI 动漫短剧平台生成
-        </Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          竖屏 9:16 · 抖音适配
-        </Text>
+      <div className="vply-foot">
+        <Text className="vply-foot__note">由 AI 动漫短剧平台生成</Text>
+        <Text className="vply-foot__note">竖屏 9:16 · 抖音适配</Text>
       </div>
-    </Card>
+    </div>
   );
 }

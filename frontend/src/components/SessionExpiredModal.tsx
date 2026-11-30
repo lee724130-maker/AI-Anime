@@ -3,6 +3,7 @@ import { Modal, Button } from 'antd';
 import { StopOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
+import './session-expired-modal.css';   // 共用组件样式（作用域 .sem-，详见文件头注释）
 
 // 生产 bundle uI 逐字还原（401 → auth:expired / 403 → auth:banned 双分支）
 export default function SessionExpiredModal() {
@@ -38,9 +39,11 @@ export default function SessionExpiredModal() {
       title={
         <span>
           {banned ? (
-            <StopOutlined style={{ color: 'var(--error, #ff4d4f)', marginRight: 8 }} />
+            /* 原写 var(--error, #ff4d4f)，但全站从未定义 --error（正确令牌是 --danger）
+               → 那个 var 永远解析失败、永远走 fallback，颜色一直写死在旧红 #ff4d4f。已修正。 */
+            <StopOutlined className="sem-icon sem-icon--banned" />
           ) : (
-            <ExclamationCircleOutlined style={{ color: 'var(--warning, #faad14)', marginRight: 8 }} />
+            <ExclamationCircleOutlined className="sem-icon sem-icon--expired" />
           )}
           {banned ? '账号已被封禁' : '登录已过期'}
         </span>
@@ -60,7 +63,7 @@ export default function SessionExpiredModal() {
         </Button>
       }
     >
-      <span>
+      <span className="sem-body">
         {banned ? '您的账号已被管理员封禁，如有疑问请联系客服。' : '您的登录凭证已失效，请重新登录。'}
       </span>
     </Modal>
