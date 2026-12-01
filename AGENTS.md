@@ -1,5 +1,51 @@
 # 修复日志
 
+## 2026-12-01 补：sitemap + robots.txt 上线 `66d81df`
+
+新增 `frontend/public/sitemap.xml` 与 `frontend/public/robots.txt`，随构建进 dist 并已上生产。
+
+**先修掉一个已存在的问题**：生产此前没有 robots.txt，而 nginx 有 `try_files ... /index.html`，
+所以爬虫请求 `/robots.txt` 拿到的是 **200 + 一整个 index.html**。这比 404 更糟
+（Google 会按非法 robots 去解析 SPA 外壳）。
+
+**sitemap 只收录 2 个 URL，是实测结论不是偷懒**：用无 token 的 headless 浏览器逐个访问
+生产 27 个无参数路由看真实落点 —— 只有 `/`、`/login`、`/register` 渲染本体，
+其余 **24 个全部重定向到 /login**（含 /open-gallery、/dashboard、/drama、/comic-studio、/viral）。
+写进 sitemap 只会让 Google 抓一堆登录页空壳，浪费抓取预算、可能把空壳当独立页收录。
+`/login` 刻意不收录（对搜索无价值，反而可能让登录页参与排名竞争）。
+lastmod 取自各页面组件 git 最后提交日期（2026-11-24），非手填。
+
+🔴 **顺带纠正我 11-30 的判断错误**：当时我把 `/open-gallery` 归为「公开页」并说验证通过，
+其实我只看了 HTTP 200 和有无破图，**没验证落地路径** —— 本次实测它 302 到 /login。
+教训：SPA 的 try_files 回退会让「不存在 / 需登录 / 正常」三种情况全部返回 200，
+**只看状态码等于没验证**。本次所有 SEO 验证都同时核对 Content-Length 与 SHA256。
+
+### 二次上线（仅前端静态，未重启 pm2）
+
+后端 dist 与前端入口 hash（`index-Dv8JAyB0.js`）均未变，所以刻意**不重启**，避免无谓中断。
+实测 `ai-anime-backend` uptime 33m、restarts 保持 64，证明这次操作没影响后端。
+回滚点 `/home/www/ai-anime/rollback/20261201-170946/`。
+
+### 公网验证（从本机走真实域名，非服务器自测）
+
+| 文件 | status | Content-Length | MIME | 与本地逐字节 |
+|---|---|---|---|---|
+| `/sitemap.xml` | 200 | **1354**（=本地） | text/xml | SHA `0e54b335…` **一致** |
+| `/robots.txt` | 200 | **1426**（=本地） | text/plain | ✅ |
+| `/google9db0f0bc2f873299.html` | 200 | 53 | text/html | ✅ |
+
+远端 sitemap 解析出 2 个 loc、xmlns 正确。对照组：不存在的路径返回 200 + **1740 字节 index.html**，
+反证上面三个确实是真文件而非回退产物。
+（注：PowerShell 读 `.Content` 再编码会虚高字节数，所以以 `Content-Length` 响应头为准。）
+
+### ⚠️ 留给用户的 SEO 决策
+
+站点目前**只有首页一个真正可索引的页面**，这是 SEO 上的实际瓶颈。
+最大的杠杆是把 **`/open-gallery`（作品展示）改成无需登录即可浏览** —— 它本来就是对外展示用途，
+现在却要求登录，等于把最该被搜索收录的内容挡住了。
+若做这个改动，必须同步删掉 `robots.txt` 里 `Disallow: /open-gallery` 那行，
+并往 sitemap 补 URL（文件头已写明这条维护约束）。
+
 ## 2026-12-01 批次K-6~K-9 + GSC 验证文件 + **第二次生产上线**（远端 `a8fc901` → 生产同版）
 
 ### 环境
