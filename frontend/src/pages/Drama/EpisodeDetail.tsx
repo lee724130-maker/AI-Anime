@@ -52,7 +52,11 @@ export default function EpisodeDetailPage() {
   const [generating, setGenerating] = useState<Set<number>>(new Set());
   const [submitting, setSubmitting] = useState<Set<number>>(new Set());
   const [batchGenerating, setBatchGenerating] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{ total: number; completed: number } | null>(null);
+  // completed = 服务端确认的终态数（成功或确认失败），lost = 联系不上服务端而放弃轮询的数量。
+  // 原来只有 completed，且任何网络抖动都会让它 +1，见 finishPolling 注释。
+  const [batchProgress, setBatchProgress] = useState<{ total: number; completed: number; failed: number; lost: number } | null>(null);
+  /** segId → 连续查询失败次数，用于容忍瞬时网络抖动而不是当成「该片段结束」 */
+  const segErrCount = useRef<Map<number, number>>(new Map());
   const [planning, setPlanning] = useState<Set<number>>(new Set());
   const [editModal, setEditModal] = useState<{ visible: boolean; seg: Segment | null; value: string }>({ visible: false, seg: null, value: '' });
   const [settingsModal, setSettingsModal] = useState<{ visible: boolean; style: string; ratio: string; resolution: string; audio_lang: string; tts_voice: string }>({ visible: false, style: 'anime', ratio: '9:16', resolution: '720p', audio_lang: 'zh', tts_voice: '' });
@@ -107,9 +111,24 @@ export default function EpisodeDetailPage() {
 
   useEffect(() => { clearAllTimers(); }, [episodeId]);
 
-  const finishPolling = (segId: number) => {
+  /**
+   * 结束某个片段的轮询。
+   *
+   * 🔴 修掉一个会让批量进度说谎的 bug（2026-12-01）：
+   * 原来 finishPolling(segId) 无条件 `completed + 1`，而 startPolling 的 catch 里
+   * 直接调它 —— 于是**任何一次网络抖动/超时/500 都会被算成「该片段已完成」**，
+   * 同时轮询被停掉，用户再也拿不到真实状态；等抖动累积到 total，
+   * 界面还会显示「全部完成」并结束批量态，而实际上那些片段可能仍在后端生成。
+   *
+   * 现在按结局区分：
+   *   done  服务端确认完成      → 计入 completed
+   *   failed 服务端确认失败      → 计入 completed 与 failed（批量确实对它收尾了，但明确标失败）
+   *   lost  连续多次问不到状态    → 计入 completed 与 lost，并显式报错，绝不伪装成成功
+   */
+  const finishPolling = (segId: number, outcome: 'done' | 'failed' | 'lost' = 'done') => {
     const timer = pollTimers.current.get(segId);
     if (timer) { clearInterval(timer); pollTimers.current.delete(segId); }
+    segErrCount.current.delete(segId);
     setGenerating(prev => { const s = new Set(prev); s.delete(segId); return s; });
     setSegmentProgress(prev => {
       const next = { ...prev };
@@ -118,7 +137,12 @@ export default function EpisodeDetailPage() {
     });
     setBatchProgress(prev => {
       if (!prev) return prev;
-      const next = { ...prev, completed: prev.completed + 1 };
+      const next = {
+        ...prev,
+        completed: prev.completed + 1,
+        failed: prev.failed + (outcome === 'failed' ? 1 : 0),
+        lost: prev.lost + (outcome === 'lost' ? 1 : 0),
+      };
       if (next.completed >= next.total) {
         setTimeout(() => { setBatchProgress(null); setBatchGenerating(false); }, 1500);
       }
@@ -128,25 +152,36 @@ export default function EpisodeDetailPage() {
 
   const startPolling = (segId: number) => {
     if (pollTimers.current.has(segId)) return;
+    segErrCount.current.set(segId, 0);
     setGenerating(prev => new Set(prev).add(segId));
+    const MAX_CONSEC_ERR = 3;   // 连续 3 次（≈6s）问不到才放弃，单次抖动不打断轮询
     const timer = setInterval(async () => {
       try {
         const { data } = await api.get(`/api/drama/episodes/${episodeId}/segments/${segId}/status`);
+        segErrCount.current.set(segId, 0);   // 问到了就清零，避免偶发失败累加到阈值
         if (data.progress_message || data.progress_percent != null) {
           setSegmentProgress(prev => ({ ...prev, [segId]: { message: data.progress_message || '', percent: data.progress_percent || 0 } }));
         }
         if (data.status === 'completed') {
           setSegmentProgress(prev => ({ ...prev, [segId]: { message: '视频已生成', percent: 100 } }));
-          setTimeout(() => finishPolling(segId), 1000);
+          setTimeout(() => finishPolling(segId, 'done'), 1000);
           fetchData();
           loadCandidates(segId);
         } else if (data.status === 'failed') {
-          finishPolling(segId);
+          finishPolling(segId, 'failed');
           message.error(`片段 #${segId} 生成失败`);
           fetchData();
         }
       } catch {
-        finishPolling(segId);
+        // 关键修正：这里原来是 `catch { finishPolling(segId) }`，
+        // 一次网络抖动就把该片段算成完成并停止轮询。现在先重试，超阈值才算 lost 并明确报错。
+        const n = (segErrCount.current.get(segId) ?? 0) + 1;
+        segErrCount.current.set(segId, n);
+        if (n >= MAX_CONSEC_ERR) {
+          finishPolling(segId, 'lost');
+          message.error(`片段 #${segId} 状态查询连续失败，已停止跟踪。后端可能仍在生成，请稍后手动刷新查看结果`);
+          fetchData();
+        }
       }
     }, 2000);
     pollTimers.current.set(segId, timer);
@@ -218,7 +253,7 @@ export default function EpisodeDetailPage() {
     try {
       const { data } = await api.post(`/api/drama/episodes/${episodeId}/generate-all`);
       const queued = data.filter((item: any) => item.status === 'queued');
-      setBatchProgress({ total: queued.length, completed: 0 });
+      setBatchProgress({ total: queued.length, completed: 0, failed: 0, lost: 0 });
       for (const item of queued) {
         if (submittingRef.current.has(item.segmentId)) continue;
         startPolling(item.segmentId);
@@ -433,7 +468,16 @@ export default function EpisodeDetailPage() {
             <div className="edp-progress-row">
               <Text>批量生成进度</Text>
               <Progress percent={Math.round((batchProgress.completed / batchProgress.total) * 100)}
+                status={batchProgress.failed + batchProgress.lost > 0 ? 'exception' : 'active'}
                 format={() => `${batchProgress.completed}/${batchProgress.total}`} />
+              {/* 原来失败与网络中断都会被算进 completed，界面只说「全部完成」。
+                  现在把两类异常单独显示出来，用户才知道要重试或去后端确认。 */}
+              {(batchProgress.failed > 0 || batchProgress.lost > 0) && (
+                <span className="edp-progress-warn">
+                  {batchProgress.failed > 0 && <em data-tone="danger">{batchProgress.failed} 失败</em>}
+                  {batchProgress.lost > 0 && <em data-tone="warning">{batchProgress.lost} 状态丢失</em>}
+                </span>
+              )}
             </div>
           </div>
         </div>
