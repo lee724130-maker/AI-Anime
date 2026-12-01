@@ -1,0 +1,373 @@
+/* =============================================================================
+   /drama/:id/edit-analysis 编辑剧本分析结果 · 2026-12-01 批次K-8
+   本页此前**没有 CSS 文件、根节点无作用域 class**，26 处内联魔法数字（本目录最多），
+   且三层 antd Card（含 type="inner"）在暗色下被 index.css 的 !important 钉成同一平面。
+
+   作用域：全部规则以 .ean- 前缀书写；对 antd 的覆盖一律写成 `.ean-xxx .ant-yyy`。
+
+   🔴 本轮最要紧的是修一个数据安全问题，不是样式：
+   此前本页**没有任何未保存保护** —— 改完一堆字段点返回、切页或直接刷新，内容静默丢失，
+   底部按钮也永远显示「保存草稿」，用户无从知道改动没生效。现在：
+     · 进入即记录基线，任何编辑都会把状态标成「● 有未保存修改」（页头常驻可见）
+     · 点返回弹确认，提供「保存并离开」/「直接离开」两个选择
+     · 刷新/关标签走 beforeunload
+     · 保存成功后把当前状态设为新基线，dirty 自然归零（不是简单置 flag）
+   顺带修：addSegment 原来取 lastNo+1，删掉中间片段再新增会出现 1、3、4 的序号缺口，
+   而 segmentNo 会一路带到分镜表里 → 改为取当前最大值 +1。
+   另外把 24 集 × N 片段 × 3 个 TextArea 的全量渲染改成**每集可折叠**，
+   并清掉本页 1 处 antd color="purple"（#722ed1 预设色板，与 --primary:#6c5ce7 不同源）。
+   ============================================================================= */
+
+/* ---------- 骨架 ---------- */
+.ean-root { display: flex; flex-direction: column; gap: var(--sp-4); }
+.ean-back {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.ean-back:hover { color: var(--primary); background: var(--hover); }
+.ean-back:focus-visible { box-shadow: var(--ring); outline: none; }
+
+/* ---------- 页头 + dirty 指示 ---------- */
+.ean-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+.ean-head__titles { display: flex; flex-direction: column; gap: 2px; }
+.ean-head__title { font-size: var(--fs-2xl); font-weight: 680; color: var(--text); margin: 0 !important; }
+.ean-head__sub { font-size: var(--fs-md); color: var(--text-muted); }
+.ean-head__state {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.ean-head__state[data-dirty] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
+}
+
+/* ---------- 页签（原生 button，不用 antd Tabs，避免暗色下内容区被全局 !important 影响） ---------- */
+.ean-tabs {
+  display: flex;
+  gap: var(--sp-2);
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.ean-tab {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: var(--fs-md);
+  font-weight: 560;
+  color: var(--text-secondary);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.ean-tab:hover { color: var(--text); }
+.ean-tab:focus-visible { box-shadow: var(--ring); }
+.ean-tab__n {
+  min-width: 18px;
+  padding: 0 5px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ean-tab[data-on] {
+  color: var(--primary);
+  background: var(--card);
+  box-shadow: var(--shadow-1);
+}
+.ean-tab[data-on] .ean-tab__n {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+/* ---------- 面板 ---------- */
+.ean-panel,
+.ean-ep,
+.ean-assetgrp {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.ean-panel__bd { padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); }
+
+.ean-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ean-field__label { font-size: var(--fs-md); font-weight: 560; color: var(--text-secondary); }
+.ean-field-row { display: flex; gap: var(--sp-4); flex-wrap: wrap; align-items: flex-start; }
+.ean-field--grow { flex: 1 1 180px; }
+.ean-field--fix { flex: 0 0 auto; }
+.ean-field .ant-input,
+.ean-field .ant-input-number { border-radius: var(--r-md); }
+
+.ean-list { display: flex; flex-direction: column; gap: var(--sp-4); }
+
+/* ---------- 集块 ---------- */
+.ean-ep { display: flex; flex-direction: column; }
+.ean-ep__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  background-image: var(--grad-sheen);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.ean-ep__toggle {
+  all: unset;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ean-ep__toggle:hover { background: var(--hover); color: var(--text); }
+.ean-ep__toggle:focus-visible { box-shadow: var(--ring); outline: none; }
+.ean-ep__no {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: var(--grad-brand);
+  color: #fff;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ean-ep__title { flex: 1 1 180px; min-width: 120px; }
+.ean-ep__dur { flex: 0 0 auto; width: 116px; }
+.ean-ep__cnt {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ean-ep__sum { padding: var(--sp-3) var(--sp-4) 0; }
+
+/* ---------- 片段卡（替代原 Card type="inner"，暗色下与集块拉开一档） ---------- */
+.ean-segs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.ean-seg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.ean-seg__hd { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.ean-seg__no {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text);
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.ean-seg__dur { width: 104px; }
+/* 时长输入原来像「一个裸输入框夹在文字中间」，视觉重心散。
+   给它一层浅底 + 圆角，让它读起来是一个完整的时长设置器。 */
+.ean-seg__dur.ant-input-number-wrapper,
+.ean-seg .ean-seg__dur.ant-input-number-group { background: var(--surface-3); border-radius: var(--r-sm); }
+.ean-seg .ean-seg__dur .ant-input-number { border-radius: var(--r-sm); }
+.ean-seg .ean-seg__dur .ant-input-number-group-addon { background: transparent; border-color: var(--line); font-size: var(--fs-sm); color: var(--text-muted); }
+.ean-seg__acts { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.ean-seg__ta { width: 100%; }
+/* 常驻字段标签：placeholder 在填了内容后会消失，不能当唯一标识用 */
+.ean-seg__field { display: flex; flex-direction: column; gap: 3px; }
+.ean-seg__flabel { font-size: var(--fs-xs); color: var(--text-muted); letter-spacing: .01em; }
+/* 「添加片段」原来紧贴上一张卡、又弱得像正文，容易被当成片段内容的一部分。
+   拉开间距 + 虚线整宽，明确它是一个操作区。 */
+.ean-seg__add {
+  align-self: stretch;
+  margin-top: var(--sp-2);
+  border-radius: var(--r-md);
+  color: var(--text-secondary);
+}
+.ean-seg__add:hover { color: var(--primary); border-color: var(--primary); }
+.ean-seg .ant-input,
+.ean-seg .ant-input-number,
+.ean-seg .ant-input-affix-wrapper { border-radius: var(--r-sm); }
+
+/* 引用标签：原来用 antd 预设 blue/orange/green，换成令牌化三色调，与主题一致 */
+.ean-seg__refs { display: flex; flex-wrap: wrap; gap: var(--sp-3); font-size: var(--fs-sm); }
+.ean-seg__refs-grp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ean-seg__refs-grp i { font-style: normal; color: var(--text-muted); margin-right: 2px; }
+.ean-seg__refs--none { font-size: var(--fs-sm); color: var(--text-muted); font-style: italic; }
+.ean-ref.ant-tag {
+  margin-inline-end: 0;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  line-height: 1.8;
+}
+.ean-ref.ant-tag[data-kind=char]  { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); border-color: color-mix(in srgb, var(--primary) 34%, transparent); }
+.ean-ref.ant-tag[data-kind=prop]  { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); border-color: color-mix(in srgb, var(--warning) 34%, transparent); }
+.ean-ref.ant-tag[data-kind=scene] { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); border-color: color-mix(in srgb, var(--success) 34%, transparent); }
+
+/* ---------- 资产分组 ---------- */
+.ean-assetgrp { display: flex; flex-direction: column; }
+.ean-assetgrp__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  background-image: var(--grad-sheen);
+  border-bottom: 1px solid var(--line);
+}
+.ean-assetgrp__title { font-size: var(--fs-lg); font-weight: 620; color: var(--text); }
+.ean-assetgrp__n {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text-secondary);
+}
+.ean-assetgrp__empty { padding: var(--sp-4); font-size: var(--fs-md); color: var(--text-muted); font-style: italic; }
+.ean-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+}
+.ean-asset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.ean-asset__hd { display: flex; align-items: center; gap: var(--sp-2); }
+.ean-asset__name { flex: 1; min-width: 0; }
+.ean-asset .ant-input,
+.ean-asset .ant-input-affix-wrapper { border-radius: var(--r-sm); }
+
+/* ---------- 底部动作 ---------- */
+.ean-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  position: sticky;
+  bottom: var(--sp-3);
+}
+.ean-foot__meta { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.ean-foot__acts { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.ean-root .ean-btn-brand.ant-btn {
+  background: var(--grad-brand) !important;
+  border: none !important;
+  color: #fff !important;
+  border-radius: var(--r-md);
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
+}
+.ean-root .ean-btn-brand.ant-btn:hover { filter: brightness(1.05); box-shadow: var(--glow) !important; }
+.ean-root .ean-btn-save.ant-btn { border-radius: var(--r-md); font-weight: 560; }
+
+/* ---------- 舞台 / 空态 ---------- */
+.ean-stage {
+  display: grid;
+  place-items: center;
+  gap: var(--sp-2);
+  min-height: 220px;
+  padding: var(--sp-6);
+  background: var(--card);
+  background-image: var(--grad-stage);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  text-align: center;
+}
+.ean-empty__title { font-size: var(--fs-xl); font-weight: 650; color: var(--text); }
+.ean-empty__sub { font-size: var(--fs-md); color: var(--text-muted); max-width: 420px; }
+
+/* ---------- 主题补层级 ---------- */
+[data-theme=light] .ean-panel,
+[data-theme=light] .ean-ep,
+[data-theme=light] .ean-assetgrp,
+[data-theme=light] .ean-foot,
+[data-theme=light] .ean-stage {
+  border-color: #e2e7f2;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 14px 32px -20px rgba(16, 24, 40, .26);
+}
+[data-theme=dark] .ean-panel,
+[data-theme=dark] .ean-ep,
+[data-theme=dark] .ean-assetgrp,
+[data-theme=dark] .ean-foot,
+[data-theme=dark] .ean-stage {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+/* 片段/资产嵌在集块里，暗色下必须比 --card(#151f2e) 更亮一档才分得开层级 */
+[data-theme=dark] .ean-seg,
+[data-theme=dark] .ean-asset { background: var(--surface-2); border-color: var(--line-strong); }
+[data-theme=dark] .ean-tabs { background: var(--surface-1); border-color: var(--line-strong); }
+[data-theme=dark] .ean-tab[data-on] { background: var(--surface-3); }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 640px) {
+  .ean-panel__bd { padding: var(--sp-4); }
+  .ean-field-row { flex-direction: column; }
+  .ean-ep__title { flex-basis: 100%; }
+  .ean-ep__dur { width: 100%; }
+  .ean-assets { grid-template-columns: minmax(0, 1fr); }
+  .ean-foot { position: static; }
+  .ean-foot__acts { width: 100%; }
+  .ean-foot__acts .ant-btn { flex: 1; }
+}
