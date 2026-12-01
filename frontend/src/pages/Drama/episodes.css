@@ -1,0 +1,327 @@
+/* =============================================================================
+   /drama/:id/episodes 分集列表 · 2026-12-01 批次K-7
+   本页此前**没有 CSS 文件、根节点无作用域 class**，21 处内联魔法数字，
+   暗色下 Card 圆角/边框全靠 index.css 的 !important 兜着。
+
+   作用域：全部规则以 .dep- 前缀书写；对 antd 的覆盖一律写成 `.dep-xxx .ant-yyy`，
+   不外溢到其他页面。
+   本轮修掉的实际问题（不只是换壳）：
+     1. episode.stitch_status / video_url **一个都没渲染** → 看不出哪集合成完、哪集有成片，
+        「制作」按钮对已合成集与空白集长得一模一样。现补合成状态 + 成片入口。
+     2. tts_voice 可保存但列表不显示 → 设置完看不出生效没有。现补音色胶囊。
+     3. 进度只按 completed/total 算，失败片段不计入 → 有失败时进度条永远不满且无异常标识。
+        现用「完成段 + 红底失败段」双段条显式呈现。
+     4. episodes.length===0 时只剩页头 + 空白 Row，没有空态。现补带引导的空态。
+     5. 逐集请求 segments 的 N+1 → 改用 GET /api/drama/:id/episodes/board 一次取全。
+     6. 生成中/合成中回到本页必须手动刷新 → 有活时 5s 轻量轮询，全部终态自动停。
+   同时把 11 处 antd `color="purple"`（#722ed1 预设色板，与 --primary:#6c5ce7 不同源）
+   中的本页 2 处换成令牌化 Tag / 数字角标。
+   ============================================================================= */
+
+/* ---------- 骨架 ---------- */
+.dep-root { display: flex; flex-direction: column; gap: var(--sp-4); }
+.dep-back {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.dep-back:hover { color: var(--primary); background: var(--hover); }
+.dep-back:focus-visible { box-shadow: var(--ring); outline: none; }
+
+/* ---------- 页头面板 ---------- */
+.dep-panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.dep-panel__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  background-image: var(--grad-sheen);
+}
+.dep-panel__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--r-md);
+  background: var(--grad-brand);
+  box-shadow: var(--glow);
+  color: #fff;
+  font-size: 18px;
+}
+.dep-panel__titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dep-panel__title {
+  font-size: var(--fs-xl);
+  font-weight: 650;
+  color: var(--text);
+  margin: 0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dep-panel__sub { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* ---------- 统计条 ---------- */
+.dep-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 1px;
+  background: var(--line-strong);
+  border-top: 1px solid var(--line);
+}
+.dep-stat { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--sp-3) var(--sp-4); background: var(--card); min-width: 0; }
+.dep-stat__n { font-size: 20px; font-weight: 680; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+.dep-stat__n i { font-size: var(--fs-md); font-weight: 500; font-style: normal; color: var(--text-muted); }
+.dep-stat__n--txt { font-size: var(--fs-lg); font-weight: 620; }
+.dep-stat__k { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dep-stat__flag {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-3);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.dep-stat__flag[data-tone=info]   { color: var(--info); background: color-mix(in srgb, var(--info) 16%, transparent); }
+.dep-stat__flag[data-tone=danger] { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+
+/* ---------- 集卡网格 ---------- */
+.dep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--sp-4);
+  align-items: stretch;
+}
+.dep-ep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  /* 给一个下限：换行后独占一行的卡片（比如未合成、没有成片入口那张）会明显比整排矮，
+     读起来像漏了一块。设下限后四张卡视觉上齐整，内容多的仍可自然长高。 */
+  min-height: 300px;
+  padding: var(--sp-4);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease);
+}
+.dep-ep:hover { border-color: var(--line-strong); box-shadow: var(--shadow-2); }
+
+.dep-ep__hd { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+/* 集数用品牌渐变角标，替代原来的 antd <Tag color="purple">（#722ed1，与 --primary 不同源） */
+.dep-ep__no {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: var(--grad-brand);
+  color: #fff;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dep-ep__title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  font-weight: 620;
+  color: var(--text);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dep-ep__stitch.ant-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-inline-end: 0;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+}
+.dep-ep__stitch.ant-tag[data-tone=muted]    { color: var(--text-secondary); background: color-mix(in srgb, var(--text-secondary) 14%, transparent); border-color: var(--line-strong); }
+.dep-ep__stitch.ant-tag[data-tone=info]     { color: var(--info); background: color-mix(in srgb, var(--info) 16%, transparent); border-color: color-mix(in srgb, var(--info) 42%, transparent); }
+.dep-ep__stitch.ant-tag[data-tone=success]  { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); border-color: color-mix(in srgb, var(--success) 42%, transparent); }
+.dep-ep__stitch.ant-tag[data-tone=danger]   { color: var(--danger); background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 42%, transparent); }
+
+/* ---------- 成片入口 ---------- */
+.dep-ep__film {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--success) 30%, var(--line));
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.dep-ep__film:hover { background: color-mix(in srgb, var(--success) 16%, var(--surface-2)); transform: translateX(2px); }
+.dep-ep__film:focus-visible { box-shadow: var(--ring); outline: none; }
+.dep-ep__film-ico { color: var(--success); font-size: var(--fs-xl); flex: none; }
+.dep-ep__film-txt { flex: 1; font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.dep-ep__film-dur { font-size: var(--fs-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.dep-ep__sum {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- 参数胶囊 ---------- */
+.dep-ep__chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.dep-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 10px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.dep-chip i { font-style: normal; color: var(--text-muted); font-size: var(--fs-xs); }
+/* 音色已显式设置时高亮，否则保持「默认」的弱化态 */
+.dep-chip[data-on] {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--line));
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+/* ---------- 片段进度（完成段 + 失败段双段条） ---------- */
+.dep-ep__pipe { display: flex; flex-direction: column; gap: 5px; margin-top: var(--sp-1); }
+.dep-ep__segbar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.dep-ep__seg-done {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--success);
+  border-radius: 999px;
+  transition: width var(--t-base) var(--ease);
+}
+.dep-ep__seg-fail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* 左侧 1px 深色分隔：绿色完成段与红色失败段直接相邻时会糊在一起，
+     加一条分隔线后「做到哪儿、从哪儿开始出错」一目了然。
+     斜纹底色同时提亮，暗色下原来的纯 danger 斜纹对比不足。 */
+  background:
+    linear-gradient(90deg, var(--card) 0 1px, transparent 1px) left / 1px 100% no-repeat,
+    repeating-linear-gradient(115deg, var(--danger) 0 4px, color-mix(in srgb, var(--danger) 55%, var(--warning)) 4px 8px);
+  transition: width var(--t-base) var(--ease), left var(--t-base) var(--ease);
+}
+.dep-ep__segtxt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-muted); }
+.dep-ep__segtxt span { display: inline-flex; align-items: center; gap: 4px; }
+.dep-ep__segtxt span[data-tone=info]   { color: var(--info); }
+.dep-ep__segtxt span[data-tone=danger] { color: var(--danger); }
+.dep-ep__segtxt span[data-tone=muted]  { color: var(--text-muted); font-style: italic; }
+
+/* ---------- 底部动作 ---------- */
+.dep-ep__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: auto;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.dep-ep__pct.ant-progress { flex: 1; min-width: 0; margin: 0; }
+/* percent=0 时 antd 的轨道几乎看不见，底部会显得空一块；显式给一条有对比的轨道底色。 */
+.dep-ep__pct .ant-progress-inner { background: var(--surface-3); }
+.dep-ep__pct .ant-progress-text { font-size: var(--fs-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.dep-ep__acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.dep-root .dep-btn-brand.ant-btn {
+  background: var(--grad-brand) !important;
+  border: none !important;
+  color: #fff !important;
+  border-radius: var(--r-md);
+  font-weight: 600;
+}
+.dep-root .dep-btn-brand.ant-btn:hover { filter: brightness(1.05); box-shadow: var(--glow) !important; }
+
+/* ---------- 设置弹窗：复用已声明的表单类，避免又写一堆内联 ---------- */
+.dep-modal__title { font-size: var(--fs-lg); font-weight: 650; }
+.dep-form { display: flex; flex-direction: column; gap: var(--sp-4); padding-top: var(--sp-2); }
+.dep-form__item { display: flex; flex-direction: column; gap: 6px; }
+.dep-form__label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); font-weight: 560; color: var(--text-secondary); }
+.dep-form__ctl { width: 100%; }
+
+/* ---------- 空态 / 加载态 ---------- */
+.dep-stage {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+  padding: var(--sp-6);
+  background: var(--card);
+  background-image: var(--grad-stage);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.dep-stage--empty { grid-auto-flow: row; gap: var(--sp-2); text-align: center; }
+.dep-empty__title { font-size: var(--fs-xl); font-weight: 650; color: var(--text); }
+.dep-empty__sub { font-size: var(--fs-md); color: var(--text-muted); max-width: 420px; }
+
+/* ---------- 主题补层级 ---------- */
+[data-theme=light] .dep-panel,
+[data-theme=light] .dep-ep,
+[data-theme=light] .dep-stage {
+  border-color: #e2e7f2;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 14px 32px -20px rgba(16, 24, 40, .26);
+}
+[data-theme=dark] .dep-panel,
+[data-theme=dark] .dep-ep,
+[data-theme=dark] .dep-stage {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+[data-theme=dark] .dep-chip,
+[data-theme=dark] .dep-stat { background: var(--surface-1); }
+[data-theme=dark] .dep-stat { background: var(--card); }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 640px) {
+  .dep-grid { grid-template-columns: minmax(0, 1fr); }
+  .dep-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dep-panel__hd { padding: var(--sp-3) var(--sp-4); }
+  .dep-ep { padding: var(--sp-3); }
+  .dep-ep__foot { flex-direction: column; align-items: stretch; }
+  .dep-ep__acts { justify-content: flex-end; }
+}

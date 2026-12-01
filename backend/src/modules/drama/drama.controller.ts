@@ -60,6 +60,15 @@ export class DramaController {
     return this.dramaService.getEpisodes(req.user.id, id);
   }
 
+  /**
+   * 分集看板聚合（只读）：一次给全集信息 + 片段分桶 + 合成状态，替掉前端逐集请求 segments 的 N+1。
+   * 声明位置同 board：必须在文件末尾 `@Get(':id')` 之前。
+   */
+  @Get(':id/episodes/board')
+  episodeBoard(@Req() req, @Param('id', ParseIntPipe) id: number) {
+    return this.dramaService.getEpisodeBoard(req.user.id, id);
+  }
+
   @Get('episodes/:episodeId')
   getEpisodeDetail(@Req() req, @Param('episodeId', ParseIntPipe) episodeId: number) {
     return this.dramaService.getEpisodeDetail(req.user.id, episodeId);
