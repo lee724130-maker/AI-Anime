@@ -205,3 +205,71 @@ free -m                       # 内存
 df -h /                       # 磁盘
 curl -s http://127.0.0.1/api/user/profile -H "Host: anime.leesystem.xyz" -o /dev/null -w "%{http_code}\n"  # 本机直测
 ```
+
+
+## 八、SEO 静态文件与 nginx 加固（2026-12-01）
+
+### 为什么必须写进 public/ 而不是手工丢 dist/
+
+`frontend/public/` 下的文件 Vite 会原样拷进 `dist/`，所以 `sitemap.xml`、`robots.txt`、
+`google9db0f0bc2f873299.html` 都随每次部署自动存在。直接丢进服务器 `frontend/dist/` 的话，
+下次 `mv dist dist_bak` 换目录就没了 —— GSC 验证和 sitemap 会静默失效。
+
+### 关键陷阱：try_files 让「不存在」看起来像「存在」
+
+主 vhost 有
+
+```nginx
+location / { try_files $uri $uri/ /index.html; }
+```
+
+实测：`/sitemap.xml中文`、`/https://anime.leesystem.xyz/sitemap.xml`、`/no-such-file-xyz`
+**全部返回 200 + index.html**。所以：
+
+- 验证静态文件**绝不能只看状态码**，必须核对 `Content-Length` + `SHA256`
+- Google 因此会把「文件不存在」报成 **"Sitemap could not be read"**（抓取成功、解析失败），
+  而不是真实的 not found —— 排障方向会被完全带偏
+
+### 加固片段
+
+仓库：`ops/nginx/seo-hardening.conf`
+服务器：`/www/server/panel/vhost/nginx/extension/anime.leesystem.xyz/seo-hardening.conf`
+
+```nginx
+location = /robots.txt  { try_files $uri =404; }
+location = /sitemap.xml { try_files $uri =404; }
+```
+
+放 extension 目录的理由：主 vhost 第 18 / 151 行都有
+`include .../extension/anime.leesystem.xyz/*.conf;`，所以
+
+1. 一个片段同时生效于 :80 和 :443 两个 server 块
+2. **宝塔面板重写主 vhost（改 SSL、伪静态等）时不会丢**
+3. 主 vhost 可以完全不碰（本次实测 mtime 仍是 2026-10-13）
+4. 回滚只需删文件 + reload
+
+`location =` 是最高优先级匹配，与块顺序无关，也压得过宝塔的 `~*` 敏感文件正则。
+
+### 改 nginx 配置的固定动作
+
+```bash
+NGX=$(command -v nginx || echo /www/server/nginx/sbin/nginx)
+cp -p "$CONF" "$CONF.bak-$(date +%Y%m%d-%H%M%S)"   # 先备份
+"$NGX" -t                                          # 语法必须过，不过就别 reload
+"$NGX" -s reload                                   # reload，不要 restart
+```
+
+`nginx -s reload` 保留 master 进程（实测 etime 40 天未断），pm2 与在线用户都不受影响；
+restart 会断连接。
+
+### 验证清单（本次全部实测通过）
+
+- 真文件仍 200 且 SHA 与本地一致
+- 把 dist 里的文件改名 <1 秒 → 返回 **404**（证明 =404 分支真的生效），恢复后 SHA 一致
+- SPA 路由 `/drama`、`/comic-studio` 仍 200 + index.html（前端路由没被打坏）
+- 公网复核，不是只在服务器本机 curl
+
+### 已知未覆盖
+
+`location =` 只匹配精确路径，**拼错 URL 仍会拿到 200 + index.html**。加固解决的是
+「文件缺失被伪装成存在」，防不住人为提交错地址。
