@@ -69,6 +69,21 @@ export interface DramaBoardProgress {
   percent: number;
 }
 
+/**
+ * 单集片段分桶计数（`GET /api/drama/:id/episodes/board` 的 episodes[].segments）。
+ * 与 DramaBoardProgress 同理必须放模块作用域并 export：tsconfig 开了 declaration:true，
+ * 接口定义在方法内部会让公开方法的返回类型无法被声明文件引用（TS4053/4055）。
+ */
+export interface EpisodeSegmentCounts {
+  total: number;
+  done: number;
+  running: number;
+  failed: number;
+  pending: number;
+  /** 该集下已有 video_url 的片段数（片段级成片，与集级 video_url 不同维度） */
+  vids: number;
+}
+
 @Injectable()
 export class DramaService {
   private readonly logger = new Logger(DramaService.name);
@@ -714,6 +729,93 @@ export class DramaService {
       where: { project_id: projectId },
       order: { episode_no: 'ASC' },
     });
+  }
+
+  /**
+   * 分集看板聚合（2026-12-01，批次K-7，只读）
+   *
+   * 为什么需要：改造前 Episodes.tsx 先拉分集列表，再**对每一集单独请求一次**
+   * `GET /episodes/:id/segments` 只为数出完成/失败片段数（12 集 = 12 次请求，典型 N+1），
+   * 而且整页没有任何加载骨架与轮询，生成中回到本页必须手动刷新。
+   * 本接口把集信息 + 片段分桶 + 合成状态一次给全，固定 2 条 SQL。
+   *
+   * 同时补上原页面**完全没渲染**的三个已有字段：stitch_status（合成状态）、
+   * video_url（有没有成片）、tts_voice（当前音色）——「看不出哪集做完了」主要是它们没上屏。
+   *
+   * ⚠️ 兼容生产 MySQL 5.7.43：不用 CTE / 窗口函数 / utf8mb4_0900_* COLLATE；
+   *    GROUP BY 带上所有非聚合列，避免 5.7 默认 ONLY_FULL_GROUP_BY 直接报错。
+   */
+  async getEpisodeBoard(userId: number, projectId: number) {
+    const project = await this.getById(userId, projectId);
+    const episodes = await this.episodeRepo.find({
+      where: { project_id: projectId },
+      order: { episode_no: 'ASC' },
+    });
+    const DONE = new Set(['completed', 'done']);
+    const FAILED = new Set(['failed', 'error']);
+    const RUNNING = new Set(['generating', 'running', 'processing', 'queued']);
+
+    const seg = new Map<number, EpisodeSegmentCounts>();
+    for (const e of episodes) {
+      seg.set(e.id, { total: 0, done: 0, running: 0, failed: 0, pending: 0, vids: 0 });
+    }
+    const ids = episodes.map(e => e.id);
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      const rows: Array<{ episode_id: number; st: string; n: string; vids: string }> =
+        await this.projectRepo.manager.query(
+          `SELECT episode_id, status AS st,
+                  COUNT(*) AS n,
+                  SUM(video_url IS NOT NULL AND video_url <> '') AS vids
+           FROM drama_segments
+           WHERE episode_id IN (${ph})
+           GROUP BY episode_id, status`, ids);
+      for (const r of rows) {
+        const s = seg.get(Number(r.episode_id)); if (!s) continue;
+        const n = Number(r.n) || 0;
+        s.total += n;
+        if (DONE.has(r.st)) s.done += n;
+        else if (FAILED.has(r.st)) s.failed += n;
+        else if (RUNNING.has(r.st)) s.running += n;
+        else s.pending += n;
+        s.vids += Number(r.vids) || 0;
+      }
+    }
+
+    const items = episodes.map(e => {
+      const s = seg.get(e.id)!;
+      // 片段生成占 90（全流程主要耗时与积分开销），整集合成收尾占 10。
+      // stitch_status=completed 直接算 100，避免出现「片段全好但进度条差 10%」的观感矛盾。
+      const segRatio = s.total > 0 ? s.done / s.total : 0;
+      const percent = e.stitch_status === 'completed'
+        ? 100
+        : Math.round(segRatio * 90 + (e.stitch_status === 'stitching' ? 5 : 0));
+      return { ...e, segments: s, percent };
+    });
+
+    const sum = (k: keyof EpisodeSegmentCounts) => Array.from(seg.values()).reduce((a, x) => a + (x[k] || 0), 0);
+    return {
+      project: {
+        id: project.id, title: project.title, status: project.status,
+        genre: project.genre, episodes: project.episodes,
+        target_style: project.target_style, target_ratio: project.target_ratio,
+        target_resolution: project.target_resolution,
+      },
+      episodes: items,
+      stats: {
+        episodes_total: episodes.length,
+        episodes_done: episodes.filter(e => e.stitch_status === 'completed').length,
+        episodes_stitching: episodes.filter(e => e.stitch_status === 'stitching').length,
+        episodes_failed: episodes.filter(e => FAILED.has(e.stitch_status)).length,
+        videos_ready: episodes.filter(e => !!e.video_url).length,
+        duration_total: episodes.reduce((a, e) => a + (e.duration || 0), 0),
+        segments_total: sum('total'),
+        segments_done: sum('done'),
+        segments_running: sum('running'),
+        segments_failed: sum('failed'),
+        segments_pending: sum('pending'),
+      },
+    };
   }
 
   async getEpisodeDetail(userId: number, episodeId: number) {
