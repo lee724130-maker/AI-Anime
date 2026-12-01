@@ -1,5 +1,112 @@
 # 修复日志
 
+## 2026-12-01 批次K-6~K-9 + GSC 验证文件 + **第二次生产上线**（远端 `a8fc901` → 生产同版）
+
+### 环境
+
+机器重启过，MySQL（后台进程非服务）与前后端全掉，Redis 是服务仍在 —— 已重新拉起。
+四个端口实测 3306/6379/3000/5173 全 UP，后端返回 401 证明鉴权已生效。
+⚠️ 老问题仍在：`mysqld --install` 需要管理员终端，普通 shell 会被拒。
+
+### K-6 `/drama/create` `315cc27`（42/42）
+
+本页此前**无 CSS 文件、根节点无作用域 class**，9 处内联。新增 `create.css`（`.dcr-`），内联降到 0。
+三处有意功能修复：① **补 `description` 表单项** —— 后端 create body 一直收、列表页与详情页一直在渲染，
+但表单没有输入项，所以那一行永远空；② catch 不再吞掉后端原因；③ 加未提交离开拦截。
+⚠️ **离开拦截刻意不用 `useBlocker`**：本应用是 `<BrowserRouter>`（App.tsx:101）而非
+createBrowserRouter data router，`useBlocker` 在非 data router 下会抛错、整页白屏。
+改成自己拦返回按钮 + beforeunload。风格仍只给 anime/realistic —— 后端
+`drama.service.ts:430/670` 只区分 'realistic' 与「其它一律按 anime」，多给的值存了也不生效。
+
+### K-7 分集列表 `4a178da`（35/35 + 接口 24/24）
+
+新增只读 `GET /api/drama/:id/episodes/board`：原来本页逐集单独请求 segments 数片段
+（4 集 = 6 次请求），新接口固定 2 条 SQL，**实测 6 次 → 1 次**。
+补齐**四个从未上屏的字段**：`stitch_status`、`video_url`、`tts_voice`（+ `stitch_progress_*`）。
+「分集页看上去没内容」的实锤原因就在这 —— 已合成的集和空白集长得一模一样。
+新增四态合成标签（图标 + 令牌色，实测 4 种不同颜色）、成片入口（只在已合成集出现）、
+失败片段用红斜纹段显式呈现、空态、有活时 5s 轮询（终态自动停）。
+新增 `episodes.css`（`.dep-`），内联 21 → 0。
+
+### K-8 编辑分析结果 `9e1dd17`（55/55）
+
+🔴 **本轮最要紧的不是样式，是数据安全问题**：此前**没有任何未保存保护**，
+改完一堆字段点返回/切页/刷新会静默丢失，底部按钮也永远显示「保存草稿」。
+现在：基线比对 → 页头常驻「● 有未保存修改」→ 返回弹确认（保存并离开 / 直接离开）→ beforeunload。
+dirty 用**按键排序的稳定序列化**比对，否则对象键顺序差异会把没改的误报成已修改。
+保存成功后**更新基线**让 dirty 归零，而不是硬置 flag（否则后续改动检测不到）。
+顺带修 `addSegment` 取 `lastNo+1` 导致删中间片段后序号出现 1、3、4 缺口 → 改取最大值 +1。
+新增 `edit-analysis.css`（`.ean-`），内联 26 → 0；三层 antd Card 换成自定义层级（实测片段卡
+rgb(27,38,55) vs 集块 rgb(21,31,46)，层级真的分得开）；折叠是**卸载 DOM** 而非 CSS 隐藏
+（24 集 × N 片段 × 3 TextArea 全量常驻正是调研点名的问题）。
+
+### K-9 EpisodeDetail 轮询 bug `b3f88a2`（15/15）
+
+原 `catch { finishPolling(segId) }` 而 `finishPolling` 无条件 `completed + 1`。
+后果三层：① 任何网络抖动都被算成「该片段已完成」，批量进度虚高；
+② 轮询被停，用户永远拿不到真实状态，而后端很可能还在正常生成；
+③ 抖动累积到 total 后界面直接显示「全部完成」。
+**一次断网就能把「还在跑」伪装成「做完了」。**
+现在区分 `done/failed/lost`、连续 3 次（≈6s）才放弃且问到即清零、
+lost 时明确报「后端可能仍在生成，请稍后手动刷新」，批量面板露出「N 失败 / N 状态丢失」
+并把 Progress 切成 exception 态。
+验证用 Playwright 路由拦截把 generate/generate-all/candidates 全部本地 fulfill，
+**零真实生成调用、零积分消耗**，实测三场景（抖动后恢复 / 持续失败 / 批量全失败显示「2 状态丢失」）。
+
+### GSC 验证文件 `a8fc901` + 生产上线
+
+`google9db0f0bc2f873299.html`（53B）放在 **`frontend/public/`** 而不是手工丢服务器：
+Vite 构建会把 public/ 原样拷进 dist/，所以它随每次部署自动存在。
+若只放到服务器 `frontend/dist/` 根下，下次 `mv dist dist_bak` 换目录就没了，GSC 复检会失败。
+
+上线 13 个提交（`f9d6383..a8fc901`）。部署前实测 22 端口通（那条安全组规则失效过两次，从不凭记忆断言）。
+流程同昨天：独立 outDir 干净构建（顶层只有 scripts/src/test，无扁平残留树）、
+tar.gz 打包（zip 反斜杠坑已记录）、SHA256 双向校验、时间戳回滚归档 + `tar tzf` 校验、
+预检不过绝不启动、健康检查失败自动回滚。
+
+预检额外卡了今天每个修复是否真在产物里：`unicode_ci`=34 / **`0900`=0** /
+`qwen3.8-max-0902`=2 / `enable_thinking`=1 / `tied`=2 / `getEpisodeBoard`=1 /
+安全模块 6 文件 / GSC 文件存在且非空 / 入口 hash `index-Dv8JAyB0.js` 与本地一致。
+
+**GSC 可达性的关键验证**：nginx 配了 `try_files $uri $uri/ /index.html`，
+不存在的根路径会返回 **200 + index.html**，所以只看状态码会误判成功。
+① 部署前先做探针实验：往 dist 放一个真 .html → 返回 200 / **16 字节 / 内容原样**，
+   对照不存在文件返回 1638 字节 index.html，证明真实文件优先（探针用完即删）；
+② 部署后**从本机走真实公网域名**取
+   `https://anime.leesystem.xyz/google9db0f0bc2f873299.html` → **200 / 53 字节 / 逐字匹配 True**
+   （不是只 curl 服务器自己的 127.0.0.1）。
+另外确认宝塔那条「敏感后缀返回 404」的正则不匹配 `.html`。
+
+### 上线后验证
+
+- 生产站双主题 **71/72**：公开页 HTTP 200、data-theme 正确、React 挂载、零 JS 错误、
+  无横向溢出、无破图；8 个受保护页未登录全部正确跳 /login；未签名 `/static/` 3 例全 403；
+  浏览器内取 GSC 文件 200 且内容正确。
+  唯一 1 项失败是**已知探针误报**：`lp-hero__btn` 是首页固定深紫带上的白按钮，
+  11-30 已实测对比度 7.10:1 合格，不是缺陷。
+- 进程稳定：restarts 64 → 15 秒后仍 64、unstable 0；今日 collation 报错 0；磁盘 56%。
+- 新接口 `/api/drama/board` 与 `/api/drama/1/episodes/board` 均返回 **401 而非 404**，
+  证明路由已注册且没被 `:id` 吞掉。
+- 回滚点 `/home/www/ai-anime/rollback/20261201-163554/`（已 tar tzf 校验）。
+
+### 生产当前状态（实测）
+
+`feature_releases` 3 行、无 rel6 引用、`promo_cover_rel6.png` **不在生产**、
+`system_configs` 只有 `agnes_api_key`（**双线路未启用**）—— 即海报与双线路都干净地没上线，
+不存在半部署状态。
+
+### 今天我的失误（都纠正了）
+
+1. **改错文件**：一次编辑误落到 `Episodes.tsx` 而非 `EpisodeDetail.tsx`，合并了一行。
+   K-7 已提交，`git checkout` 还原并核对 diff=0。
+2. **重复踩昨天的坑**：`Seg` 接口写在方法内触发 TS4053/4055 —— 昨天刚为
+   `DramaBoardProgress` 踩过并写进日志，今天又犯。
+3. **三次测试脚本自身问题导致误判**：跨行比卡片高度；`button:has-text("生成")` 匹配到「批量生成」；
+   **antd v6 把 toast 文案渲染进 `.ant-message-notice-title`，v4/v5 的 `-content` 在 v6 数量恒为 0**
+   —— 这个让我两次误判「没报错」。三个都是探针问题，实现一次就对。
+4. **内联 ssh 命令又踩双引号坑两次**（`stat`、`grep -E`、嵌套 `$(...)` 全被 PowerShell 吃掉），
+   改回脚本文件上传执行才干净。文档教训 #1 我今天违反了两次，长记性。
+
 ## 2026-11-30 批次K：/drama 制片看板 + 漫画工作室宣传封面
 
 ### K-1 后端聚合接口 `04f07ab`
