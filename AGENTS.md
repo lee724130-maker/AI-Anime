@@ -1,5 +1,94 @@
 # 修复日志
 
+## 2026-12-01 补二：GSC「Sitemap could not be read」排查 + nginx SEO 加固
+
+用户报告：浏览器能正常渲染 `https://anime.leesystem.xyz/sitemap.xml`，但 Google Search Console 报
+**"Sitemap could not be read"**。
+
+### 排查方法：GSC 的措辞本身就是线索
+
+`could not be read` = **抓取成功但解析失败**；若连不上或被 robots 挡住，Google 报的是
+`inaccessible` / `couldn't fetch`。所以方向应是「Google 拿到的字节是不是那份 XML」，而不是「XML 格式对不对」。
+
+### 第一步：排除文件本身（全部实测）
+
+| 检查 | 结果 |
+|---|---|
+| 本地首 16 字节 | `3C 3F 78 6D 6C 20 76 65 72 73 69 6F 6E 3D 22 31` = `<?xml version="1` → 声明在第 0 字节 |
+| BOM / 换行 | 无 BOM；CR=0 / LF=30 |
+| .NET 严格解析 | `PARSE OK root=urlset`；comment 节点 1 个，无非法 `--` |
+| 线上（浏览器 UA） | 200 / 1354 字节 / `text/xml` / SHA `0E54B335…` |
+| 线上（**Googlebot UA**） | 200 / 1354 字节 / SHA **完全相同** → 服务器没有按 UA 区别对待 |
+| robots.txt | `Allow: /`，未 Disallow `/sitemap.xml`，且已含 `Sitemap:` 声明 |
+| CDN/边缘缓存 | `Server=nginx`，无 Age / X-Cache / Via / cf-ray |
+| IPv6 | **无 AAAA 记录** → 不存在 v6 黑洞 |
+| 80 端口 | 301 → https，跟随后 200 |
+
+一处自我更正：我第一版检查打印「无 `<?xml?>` 声明」，**那是我的探针写错了** ——
+.NET 的 `XmlDocument.XmlDeclaration` 只在特定加载方式下才有值。字节层面声明明确存在。
+
+### 第二步：访问日志给出决定性结论
+
+`/www/wwwlogs/anime.leesystem.xyz.log`（46751 行，回溯到 8 月）：
+
+- **Google 网段（66.249 / 64.233 / 74.125 / 173.194 / 209.85 / 216.239 / 192.178）请求 `/sitemap.xml` 的次数 = 0**
+- 历史上每一次 `/sitemap.xml` 命中都是 `200 + 458/726 字节`，即 **index.html（SPA 回退）**
+  - 最早一次 2026-08-06 ClaudeBot → 200 / 458 字节
+- 真文件 `last-modified: 01 Dec 2026 09:06:07 GMT`（= 17:06 CST），**17:09 才随部署出现**
+
+**结论：报错是在文件上线之前提交的抓取结果，属于过期状态，不是文件缺陷。**
+
+同时排除「阿里云国内服务器 Google 抓不到」这个担忧：同一天
+`Google-Site-Verification/1.0`（66.249.84.196）在 **16:45:32** 取
+`/google9db0f0bc2f873299.html` 得到 **200 / 53 字节**（文件本体）；而 15:43–15:46 它拿到的都是
+769 字节的 index.html（那时文件还没上线，所以那几次验证是失败的）。**Google 能正常访问本站。**
+
+### 第三步：加固（用户已授权）
+
+原方案是改主 vhost，但勘察后发现更好的落点：主 vhost 第 18 / 151 行都有
+
+```
+include /www/server/panel/vhost/nginx/extension/anime.leesystem.xyz/*.conf;
+```
+
+所以把片段放进宝塔的 **extension 目录**，一个文件同时生效于 80 和 443 两个 server 块，
+且**面板重写主 vhost 时不会丢**。主 vhost 一个字节都没改（mtime 仍是 `2026-10-13 18:43:13`）。
+
+`ops/nginx/seo-hardening.conf` → 服务器 `/www/server/panel/vhost/nginx/extension/anime.leesystem.xyz/seo-hardening.conf`
+
+> 注意：仓库根的 `deploy/` 被 `.gitignore:52` 整目录排除（用于本地打包 zip），
+> 且 git **无法在已排除的父目录内重新包含文件**，所以运维配置放在 `ops/` 下。
+
+```nginx
+location = /robots.txt  { try_files $uri =404; }
+location = /sitemap.xml { try_files $uri =404; }
+```
+
+`location =` 是 nginx 最高优先级匹配，与块顺序无关，也压得过宝塔那两条 `~*` 敏感文件正则。
+
+### 加固验证（reload 前先 `nginx -t`）
+
+- 语法 OK → `nginx -s reload`；master `etime 40-00:05:24` 证明**只 reload 未重启**；pm2 `restarts=64 / online` 未受影响
+- 真文件仍 200：sitemap `1354` / robots `1426` / GSC `53`
+- **404 分支实测证明**：把 `dist/sitemap.xml` 改名 <1 秒 → 返回 `404|1638`；恢复后 SHA `0e54b335…` 与本地一致
+- SPA 未被打坏：`/drama`、`/comic-studio` 仍 `200 + index.html`
+- 公网复核（本机出口，非服务器自测）：三个文件状态码/字节/SHA 全对
+
+### 顺带发现
+
+1. **`/google009aeb0feebb4cc8.html` 不存在但 Google 在请求** —— 更早的一次站点验证尝试，
+   现在拿到的是回退 HTML，所以那次验证是失败的。若该属性仍需要，得把文件补进 `frontend/public/`。
+2. **`gzip_types` 含 `application/xml` 但 nginx 把 `.xml` 映射为 `text/xml`** → sitemap 实际未压缩直出
+   （1354 字节，不是问题，只是记一下）。
+3. `location = /sitemap.xml` 只匹配精确路径，**拼错的路径（如 `/sitemap.xml中文`、`/https://…`）仍会
+   返回 200 + index.html**。所以加固解决的是「文件缺失被伪装成存在」，不能防止提交错 URL。
+
+### 待用户在 GSC 侧操作
+
+1. 索引 → 站点地图：核对提交的确切字符串（前缀属性只填 `sitemap.xml`；域名属性需填完整 URL）
+2. 重新提交 / 点「测试」触发一次实时抓取（17:09 之后文件才是真的）
+3. 注意 `www.anime.leesystem.xyz` **无 DNS 记录**，若属性是 www 开头则必然取不到
+
 ## 2026-12-01 补：sitemap + robots.txt 上线 `66d81df`
 
 新增 `frontend/public/sitemap.xml` 与 `frontend/public/robots.txt`，随构建进 dist 并已上生产。
