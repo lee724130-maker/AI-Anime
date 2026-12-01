@@ -1,0 +1,237 @@
+/* =============================================================================
+   /drama/create 创建短剧项目 · 2026-12-01 批次K-6
+   本页此前**完全没有 CSS 文件、根节点无作用域 class**，9 处内联魔法数字，
+   暗色下全靠 index.css 的 !important 兜着（与 drama.css 文件头抱怨的是同一类欠债）。
+
+   作用域：全部规则以 .dcr- 前缀书写，只命中本页容器；
+   对 antd 的覆盖一律写成 `.dcr-xxx .ant-yyy`，不外溢到其他页面。
+   业务逻辑改动（有意为之的三处，其余零改动）：
+     1. 补 description 表单项 —— 后端 create body 本来就收这个字段、列表页与详情页都会渲染它，
+        但原表单没有输入项，导致那一行永远是空的。
+     2. catch 不再吞掉原因 —— 原来一律 message.error('创建失败')，
+        后端的具体提示（大纲为空 / 积分不足等）全丢了；现改为透出 err.response.data.message。
+     3. 加未提交离开拦截 —— 填完长大纲误点返回即丢失。刻意不用 useBlocker，
+        因为本应用是 BrowserRouter 而非 data router，用了会直接抛错白屏（见 Create.tsx 注释）。
+   风格选项仍只有 anime / realistic 两个：后端 drama.service.ts:430/670 只区分
+   'realistic' 与「其它一律按 anime」，多给的值存进 target_style 也不生效，属于无效配置。
+   ============================================================================= */
+
+/* ---------- 骨架 ---------- */
+.dcr-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 760px;
+}
+.dcr-back {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  margin-left: -6px;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.dcr-back:hover { color: var(--primary); background: var(--hover); }
+.dcr-back:focus-visible { box-shadow: var(--ring); outline: none; }
+
+/* ---------- 面板外壳（与 .ddn-panel / .das-panel 同一套） ---------- */
+.dcr-panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.dcr-panel__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  background-image: var(--grad-sheen);
+  border-bottom: 1px solid var(--line);
+}
+.dcr-panel__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--r-md);
+  background: var(--grad-brand);
+  box-shadow: var(--glow);
+  color: #fff;
+  font-size: 18px;
+}
+.dcr-panel__titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dcr-panel__title { font-size: var(--fs-xl); font-weight: 650; color: var(--text); margin: 0 !important; }
+.dcr-panel__sub { font-size: var(--fs-sm); color: var(--text-muted); }
+.dcr-panel__bd { padding: var(--sp-5); }
+
+/* ---------- 表单 ---------- */
+.dcr-form { max-width: 100%; }
+.dcr-form .ant-form-item-label > label {
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  font-weight: 560;
+}
+.dcr-form .ant-input,
+.dcr-form .ant-input-affix-wrapper,
+.dcr-form .ant-input-number {
+  border-radius: var(--r-md);
+}
+.dcr-form textarea.ant-input { line-height: 1.7; resize: vertical; }
+
+.dcr-label { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+.dcr-count {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.dcr-count--low { color: var(--warning); }
+
+.dcr-row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: var(--sp-4);
+  /* 用 end 而不是 start：左侧「计划集数」比右侧风格卡矮 (~62 vs ~85)，
+     start 会让左列下方留一块空白、看着头重脚轻；底边对齐后读起来是有意为之。 */
+  align-items: end;
+  margin-bottom: var(--sp-5);
+}
+/* antd Form.Item 自带 24px 下边距，而 getBoundingClientRect 不含 margin ——
+   不抹掉的话 align-items:end 对齐的是「含 margin 的盒子」，视觉上左列仍比右列高 24px。 */
+.dcr-row .ant-form-item { margin-bottom: 0; }
+.dcr-row__item { min-width: 0; }
+.dcr-eps { width: 100%; }
+.dcr-field-label {
+  display: block;
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  font-weight: 560;
+}
+
+/* ---------- 题材胶囊 ---------- */
+.dcr-genres { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.dcr-genre {
+  all: unset;
+  padding: 4px 14px;
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.dcr-genre:hover { border-color: var(--line-strong); color: var(--text); }
+.dcr-genre:focus-visible { box-shadow: var(--ring); }
+.dcr-genre[data-on] {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--line));
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  font-weight: 600;
+}
+
+/* ---------- 风格卡（替代原来的下拉：把两种风格的实际差异写在脸上） ---------- */
+.dcr-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-3); }
+.dcr-style {
+  all: unset;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'ico label' 'ico hint';
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.dcr-style:hover { border-color: var(--line-strong); }
+.dcr-style:focus-visible { box-shadow: var(--ring); outline: none; }
+.dcr-style__ico {
+  grid-area: ico;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 16px;
+}
+.dcr-style__label { grid-area: label; font-size: var(--fs-lg); font-weight: 620; color: var(--text); }
+.dcr-style__hint {
+  grid-area: hint;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.dcr-style[data-on] {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--line));
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.dcr-style[data-on] .dcr-style__ico {
+  background: var(--grad-brand);
+  color: #fff;
+}
+.dcr-style[data-on] .dcr-style__label { color: var(--primary); }
+
+/* ---------- 底部动作 ---------- */
+.dcr-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.dcr-foot__tip { font-size: var(--fs-sm); }
+/* 主按钮走品牌渐变；!important 是为压过 antd 运行时注入的样式 */
+.dcr-root .dcr-btn-brand.ant-btn {
+  background: var(--grad-brand) !important;
+  border: none !important;
+  color: #fff !important;
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+  font-weight: 600;
+  padding-inline: 30px;
+  transition: box-shadow var(--t-base) var(--ease), transform var(--t-fast) var(--ease), filter var(--t-fast) var(--ease);
+}
+.dcr-root .dcr-btn-brand.ant-btn:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow: var(--glow), var(--shadow-2) !important;
+}
+
+/* ---------- 主题补层级 ---------- */
+[data-theme=light] .dcr-panel {
+  border-color: #e2e7f2;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 14px 32px -20px rgba(16, 24, 40, .26);
+}
+[data-theme=dark] .dcr-panel {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+[data-theme=dark] .dcr-style,
+[data-theme=dark] .dcr-genre { background: var(--surface-1); }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 640px) {
+  .dcr-panel__bd { padding: var(--sp-4); }
+  .dcr-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .dcr-styles { grid-template-columns: minmax(0, 1fr); }
+  .dcr-foot { flex-direction: column; align-items: stretch; }
+  .dcr-root .dcr-btn-brand.ant-btn { width: 100%; }
+}
