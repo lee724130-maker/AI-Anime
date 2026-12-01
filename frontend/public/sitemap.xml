@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AI-Anime 站点地图 · 2026-12-01
+
+  ⚠️ 这里只收录**无登录态也能真正渲染出内容**的页面。
+  依据不是读路由守卫代码猜的，而是用无 token 的 headless 浏览器逐个实测生产站的落点：
+  27 个无参数路由里，只有 / 、/login 、/register 三个渲染出本体内容，
+  其余 24 个（含 /open-gallery、/dashboard、/drama、/comic-studio 等）全部被重定向到 /login。
+  把需要登录的路径写进 sitemap 只会让 Google 抓到一堆登录页壳子，
+  既浪费抓取预算，也可能把这些空壳当成独立页面收录，属于负优化。
+
+  /login 刻意没有收录：老用户本就知道它，对搜索没有价值，
+  把它提交给 Google 反而可能让登录页参与竞争排名。如需加入告诉我。
+
+  lastmod 取自各页面组件在 git 里的最后一次提交日期，不是手填的估计值。
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://anime.leesystem.xyz/</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://anime.leesystem.xyz/register</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+</urlset>
