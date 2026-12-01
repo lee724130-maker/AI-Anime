@@ -1,0 +1,36 @@
+# AI-Anime robots.txt · 2026-12-01
+#
+# 放在 frontend/public/ 下，Vite 构建会原样拷进 dist/，因此随每次部署自动存在。
+# 在此之前生产上**没有 robots.txt**，而 nginx 配了 try_files ... /index.html，
+# 所以爬虫请求 /robots.txt 拿到的是 **200 + 一整个 index.html**（实测 1638 字节 HTML）。
+# 这比 404 更糟：Google 会把它当成一个格式非法的 robots 文件来解析。本文件修掉这个问题。
+
+User-agent: *
+Allow: /
+
+# 需要登录才能访问的功能页：实测这些路径都会 302 到 /login，
+# 禁止抓取只是省抓取预算，不影响任何公开内容。
+# ⚠️ 如果以后把 /open-gallery（作品展示）等页面改成公开可访问，
+#    必须同步删掉下面这一行，否则 Google 会被挡住、永远收录不到。
+Disallow: /dashboard
+Disallow: /tasks
+Disallow: /generate
+Disallow: /drama
+Disallow: /global-assets
+Disallow: /user
+Disallow: /script
+Disallow: /character
+Disallow: /video
+Disallow: /studio
+Disallow: /comic-studio
+Disallow: /order
+Disallow: /viral
+Disallow: /canvas
+Disallow: /editor
+
+# 后端接口与用户产物（/static 已改为 HMAC 签名访问，未签名一律 403，不让爬虫空跑）
+Disallow: /api/
+Disallow: /static/
+
+# 站点地图位置（Google 支持在 robots.txt 里声明，比只在 Search Console 提交更容易被发现）
+Sitemap: https://anime.leesystem.xyz/sitemap.xml
