@@ -110,10 +110,57 @@ UPDATE system_configs SET config_value='10' WHERE config_key='notify_alert_disk_
 
 ---
 
+### 明天新增需求：漫画项目列表加「删除」按钮（2026-12-02 用户提出）
+
+> 用户原话：「给 comic-studio 页面里面的漫画项目加一个删除按钮，
+> 有些项目生成的效果很一般我就要删除。」
+
+**已做完只读排查，结论：后端不用动，这是纯前端活。**
+
+```
+后端已有：comic-studio.controller.ts:66   @Delete(':id')
+         comic-studio.service.ts:321      async remove(userId, id) {
+                                             const p = await this.owned(userId, id);  ← 有归属校验
+                                             await this.repo.remove(p);               ← 只删 DB 行
+                                             return { ok: true };
+                                           }
+         owned() 在 :238，非本人项目 → NotFoundException（404），删不掉别人的
+无子表：  comic_projects 是单表，分格数据在 panel_spec(text)、剧本在 script(text)
+         → repo.remove(p) 一次删干净，不需要级联
+前端落点：pages/ComicStudio/index.tsx:912  {projects.map((p) => (   ← 项目列表卡片渲染处
+注意：   index.tsx:1007 已有一个 DeleteOutlined 的「移除」按钮，但那是
+         onClear(c.id, key) 移除单格图，不是删项目 —— 别搞混、别复用同一个回调
+文件量：  ComicStudio/index.tsx 61,344 B（大文件，改动要精准定位）
+```
+
+**要实现的三件事**：
+
+1. 在 `projects.map` 的卡片上加删除入口（建议 hover 显现的图标按钮，避免列表看着像一排红色炸弹）；
+2. **必须二次确认** —— 删除不可逆：没有软删除、没有回收站，且已消耗的积分
+   （`total_credits` 列）**不会退还**。确认文案要把这两点写明白；
+3. 删完刷新列表并 `message.success`。
+
+**用 `Modal.confirm` 没问题** —— 批次M2 已修好它在暗色下的白底问题
+（`index.css` 的 `.ant-modal-container` + `confirm-title/content` 三条规则），
+不用再绕路。
+
+**一个要提前想清楚的点**：删掉项目后，它的分格图 / 设定本 sheet / 导出 zip
+**不会立刻从磁盘消失**。`cleanup.service.ts:216-217` 把 `comic_projects.export_url`
+与 `characters` 计入引用集，行删除后这些文件变成无引用，要等 **30 天**才被
+`CleanupService` 回收。两个选择：
+
+- (a) 接受 30 天延迟（实现最简单，且保留了"误删后文件还在"的一线抢救机会）；
+- (b) 删除时同步清掉该项目的 `comic-*` 目录（立刻释放磁盘，但不可逆程度更高，
+  且要复用 CleanupService 里那套目录识别逻辑，风险更大）。
+
+我倾向 **(a)** —— 磁盘现在 56%、剩 17G，不急需回收；而 (b) 一旦目录识别写错
+会误删别的项目的图。**开工前问一句用户选哪个。**
+
 ### 待办队列（按性价比排序，不含上面 5 个决策）
 
 | 优先级 | 事项 | 说明 |
 |---|---|---|
+| **高（新增）** | **漫画项目删除按钮** | 纯前端；落点 `ComicStudio/index.tsx:912`；详见上面那节 |
 | 高 | **notify 上线后跑通一次真实告警** | 否则等于没做 |
 | 中 | `AppShell` 的 `Drawer width={260}` → `size={260}` | **一行**，消掉全站 15 页 console 告警；共用组件，需授权 |
 | 中 | 静态 `Modal.confirm` 迁 `App.useApp()`（方案 b） | 彻底解；15 处调用点分布在 12 个文件。CSS 已兜住，不急 |
