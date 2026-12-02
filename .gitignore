@@ -25,7 +25,10 @@ dist/
 output/
 uploads/
 data/
-frontend/dist-deploy/
+# 部署用的干净构建输出目录（任意层级）。原规则只写了 frontend/，
+# 但 2026-12-02 部署改用 backend/dist-deploy 做独立 outDir 全新构建，
+# 448 个编译产物会以未跟踪状态污染 git status、还可能被误提交，故泛化。
+dist-deploy/
 
 # Temp / test files
 *.mjs
