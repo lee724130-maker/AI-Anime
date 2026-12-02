@@ -2,6 +2,14 @@
 [data-theme=dark]{--primary:#818cf8;--primary-hover:#a5b4fc;--primary-light:#818cf81f;--primary-bg:#818cf814;--bg:#0f172a;--bg-secondary:#1e293b;--bg-tertiary:#1a2332;--card-bg:#1e293b;--text:#f1f5f9;--text-secondary:#a3b1c5;--text-muted:#8798af;--border:#334155;--border-light:#1e293b;--surface:#1e293b;--hover-bg:#ffffff0f;--input-bg:#1e293b;--shadow:0 1px 3px #0000004d;--success:#34d399;--warning:#fbbf24;--danger:#f87171;--danger-bg:#f8717114;--info:#60a5fa}
 html{transition:background .3s,color .3s}
 *{box-sizing:border-box;margin:0;padding:0}
+/* 批次M2：浏览器 UA 样式表给 <button> 的是平台默认字体（Chrome/Windows 实测为 Arial），
+   它不继承 :root 的字体栈，导致站里所有裸 <button> 的文字和周围正文不是一个字体。
+   实测受影响的有 Landing 的 .lp-hero__btn / .lp-plan__buy / .lp-mbar__btn 等。
+   antd 的 .ant-btn 不受这条影响：它的 font-family 由 CSS-in-JS 以 class 选择器下发，
+   特异性高于元素选择器（改造前后实测 .lp-topbar__signup 的字体栈完全一致）。
+   这条也是把 Landing 剩余裸按钮换成 <a> 的前置——没有它，button→a 会让字形从
+   Arial 变成 Segoe UI。 */
+button{font-family:inherit}
 body{background:var(--bg);min-height:100dvh;overflow-x:hidden}
 #root{min-height:100dvh}
 @keyframes page-fade-in{0%{opacity:0;transform:translateY(6px)}
@@ -80,7 +88,14 @@ to{opacity:1;transform:translateY(0)}
 [data-theme=dark] .ant-table-tbody>tr>td{border-color:var(--border)!important;color:var(--text)!important}
 [data-theme=dark] .ant-table-tbody>tr:hover>td{background:var(--hover-bg)!important}
 [data-theme=dark] .ant-table-tbody>tr{border-color:var(--border)!important}
-[data-theme=dark] .ant-modal-content{background:var(--card-bg)!important}
+[data-theme=dark] .ant-modal-content,[data-theme=dark] .ant-modal-container{background:var(--card-bg)!important;color:var(--text)!important}
+/* 批次M2：静态 Modal.confirm/info 不吃 ConfigProvider 主题上下文（antd 自己会 warn
+   "Static function can not consume context like dynamic theme"），所以它的标题与正文
+   是 antd 默认的 rgba(0,0,0,.88) 黑字。上面把容器改暗之后，这两处必须显式提亮，
+   否则就是黑底黑字。实测改造前 confirm-title/content 是黑字白底（对比 21，可读），
+   只改容器不改文字会把可读改成不可读，所以这两条不是可选项。 */
+[data-theme=dark] .ant-modal-confirm-title{color:var(--text)!important}
+[data-theme=dark] .ant-modal-confirm-content{color:var(--text-secondary)!important}
 [data-theme=dark] .ant-modal-header{background:var(--card-bg)!important;border-color:var(--border)!important}
 [data-theme=dark] .ant-modal-title{color:var(--text)!important}
 [data-theme=dark] .ant-modal-close{color:var(--text-secondary)!important}
