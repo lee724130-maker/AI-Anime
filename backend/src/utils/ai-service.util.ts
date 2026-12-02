@@ -3,6 +3,7 @@ import { Interval, Timeout } from '@nestjs/schedule';
 import { AdminService } from '../modules/admin/admin.service';
 import { ModelConfigService } from '../modules/admin/model-config.service';
 import { DistributedLockService } from '../common/services/distributed-lock.service';
+import { NotifyService } from '../modules/notify/notify.service';
 import axios, { AxiosInstance } from 'axios';
 import { execSync, execFile } from 'child_process';
 import { promisify } from 'util';
@@ -89,6 +90,7 @@ export class AIServiceUtil {
     private readonly adminService: AdminService,
     private readonly modelConfigService: ModelConfigService,
     private readonly lock: DistributedLockService,
+    private readonly notify: NotifyService,
   ) {}
 
   async getRedis(): Promise<any> {
@@ -204,6 +206,14 @@ export class AIServiceUtil {
     const status = await this.getQuotaStatus();
     const info = status[model];
     if (info && info.remaining <= 0) {
+      // 额度耗尽时用户侧只看到「生成失败」，日志里曾经堆过 16 条 warn 而无人知晓。
+      // 这里告警而不是等下次有人来翻日志。alert() 自身不抛异常，不影响下面照常 throw。
+      void this.notify.alert(
+        `llm-quota:${model}`,
+        `模型 ${model} 免费额度已用完`,
+        `remaining=0，total=${info.total}。所有走该模型的生成都会失败，` +
+        `直到额度重置或充值。触发点：assertQuotaAvailable()`,
+      );
       throw new Error(`🚫 ${model} 免费额度已用完（${info.total}/${info.total}），请等待额度重置或联系管理员充值`);
     }
   }
@@ -2667,6 +2677,15 @@ export class AIServiceUtil {
     }
 
     this.logger.warn('No LLM API key configured or all providers failed');
+    // 这是整条 LLM 链路的终点：走到这里说明所有 provider 都试过了。
+    // 返回 '' 会让上层报成「模型未返回有效 JSON」这种误导性文案（本项目踩过），
+    // 所以真正的根因只能靠这里告警来暴露。
+    void this.notify.alert(
+      'llm-all-providers-failed',
+      'LLM 全部 provider 失败或未配置密钥',
+      'chatCompletion() 走完所有兜底仍返回空串。上层会把它显示成「模型未返回有效 JSON」，' +
+      '真实原因需要看同时段的 warn（Key 未配置 / 额度耗尽 / 401 / 429 / 网络）。',
+    );
     return '';
   }
 
