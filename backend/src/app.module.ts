@@ -56,6 +56,7 @@ import { CanvasModule } from './modules/canvas/canvas.module';
 import { EditorModule } from './modules/editor/editor.module';
 import { WorkbenchModule } from './modules/workbench/workbench.module';
 import { CleanupModule } from './modules/cleanup/cleanup.module';
+import { NotifyModule } from './modules/notify/notify.module';
 import { SecurityModule } from './modules/security/security.module';
 import { SecurityMiddleware } from './modules/security/security.middleware';
 import { PaymentModule } from './modules/payment/payment.module';
@@ -182,6 +183,7 @@ const fileTransport = (base: string, level?: string) => new winston.transports.D
     EditorModule,
     WorkbenchModule,
     CleanupModule,
+    NotifyModule,
     SecurityModule,
     PaymentModule,
     ContactModule,

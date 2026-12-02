@@ -3,6 +3,7 @@ import { Interval, Timeout } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DistributedLockService } from '../../common/services/distributed-lock.service';
+import { NotifyService } from '../notify/notify.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -41,6 +42,7 @@ export class CleanupService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly lock: DistributedLockService,
+    private readonly notify: NotifyService,
   ) {
     this.outputDir = path.resolve(process.cwd(), 'output');
   }
@@ -72,6 +74,16 @@ export class CleanupService {
         referenced = await this.collectReferenced();
       } catch (err: any) {
         this.logger.warn(`引用收集失败，本轮清理中止（保护被引用文件）: ${err.message}`);
+        // 2026-11-30 的教训：一个 collation 不兼容让这条 UNION 查询整条打挂，
+        // 清理静默停摆数周，日志里只有 warn，没人知道。中止本身是正确的保护行为，
+        // 但"保护性中止"和"永久停摆"在人眼里是同一件事 —— 必须喊出来。
+        void this.notify.alert(
+          'cleanup-abort',
+          '文件清理连续中止，磁盘在只增不减',
+          `collectReferenced() 抛错，本轮清理已跳过（这是保护被引用文件的正确行为，` +
+          `但若持续发生等于清理功能失效）。\n错误：${err.message}\n` +
+          `历史同类故障：MySQL 5.7 不支持 utf8mb4_0900_ai_ci，跨库 UNION 必须逐列显式 COLLATE。`,
+        );
         return;
       }
       const now = Date.now();
