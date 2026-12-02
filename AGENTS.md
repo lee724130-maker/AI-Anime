@@ -1,5 +1,121 @@
 # 修复日志
 
+## 2026-12-02 批次M（首页可抓取链接 + 大资产库真分页）—— 待部署
+
+部署完批次L 之后的续做。范围刻意限定在「不需要额外授权」的两件事：都在既有
+改造范围内的页面、不碰共用组件、不动生产、不调计费接口。
+
+提交：`70f1991` feat(seo) / `c0a051a` chore(tools) / `cc21c35` fix(drama) / `53a330d` chore(tools)。
+构建产物入口已变为 `index-DCgsnJJS.js`（生产仍是 `index-CY2XjUZY.js`）→ **本批需部署才生效**。
+
+### 一、更正我上次的一个说法：不是「剩余 12 处都要改成 `<a>`」
+
+实测 `Landing/index.tsx` 共 13 处 `navigate`，但其中 **5 处（`/dashboard`、`/order`）
+位于 `isAuthed` 分支内，Googlebot 根本看不到**。把它们改成 `<a>` 只会让 Google 去抓
+登录墙页、产生无效的收录尝试，是有害不是有益。所以正确做法是保持按钮。
+
+爬虫真正看得到的 8 处里，本次只改了 3 处（见下），其余 5 处**刻意没改**，理由是可复现的视觉风险。
+
+### 二、为什么只改 3 处：`<button>` 的计算字体是 Arial（实测）
+
+`index.css` 只有 `*{box-sizing;margin;padding}` 通用重置，**没有 `button{font-family:inherit}`**。
+探针实测：
+
+```
+.lp-hero__btn / .lp-hero__btn--ghost / .lp-plan__buy / .lp-mbar__btn   fontFamily = "Arial"   ← UA 默认
+.lp-topbar__signup（antd Button）  fontFamily = -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto…
+.lp-topbar__brand（div）           fontFamily = -apple-system, "Segoe UI", system-ui, sans-serif
+```
+
+裸 `<button>` 换成 `<a>` 会改为继承 `:root` 的 Segoe UI，**字形真的会变**（Windows 下 Arial≠Segoe UI）。
+要干净处理必须先加全局 `button{font-family:inherit}` 重置 —— 那是全局改动、会轻微改变现有
+按钮宽度，属授权边界，**留待拍板**，我没有自作主张，也没有用「给 `<a>` 钉死 Arial」去掩盖
+（那会在 macOS 上引入新的不一致）。
+
+本次改的 3 处都保证零视觉变化：
+
+| 处 | 做法 | 为什么安全 |
+|---|---|---|
+| 品牌 → `/` | `<div onClick>` → `<Link>` | div 本来就继承字体，只需抹平 `<a>` 的颜色与下划线 |
+| 登录 | antd `Button href="/login"` | 渲染成 `<a class="ant-btn">`，class 与字体栈仍由 antd 控制 |
+| 免费注册 | antd `Button href="/register"` | 同上；`onClick` 里 `preventDefault` + `navigate` 保住 SPA |
+
+可抓取链接 **1 → 4**：`/`、`/login`、`/register`、`/open-gallery`。
+
+### 三、`<a>` 与 `<button>` 的第二个 UA 差异（已抹平）
+
+`<button>` 的 UA `line-height` 是 `normal`，而 `<a>` 会继承 `:root` 的 `1.6`
+（实测 14px 下从 `normal` 变成 `22.4px`）。按钮高度由 antd 固定 + flex 居中，这个差值
+不会移动文字，但我不接受「应该没影响」——已加 `.lp-topbar a.ant-btn{line-height:normal}`
+显式钉回，让属性 diff 真正归零。
+
+### 四、回归探针 `tools/landing-link-probe.cjs`
+
+`baseline` / `after` / `diff` 三模式。与 `tools/probe-ui.cjs` 的关键区别：**故意不注入
+`localStorage.token`** —— Landing 的 `/dashboard`、`/order` 在 `isAuthed` 分支里，注入 token
+会渲染成登录态，就测不到 Googlebot 实际看到的那半边 DOM。
+
+diff 逐元素比 40 项计算属性 + `getBoundingClientRect` 包围盒，故意跳过 `tag`（tag 正是要改的
+东西），差异非 0 时退出码 1，可直接当门禁。
+
+改前用 `git stash` 回到改造前重取基线（因为中途给选择器列表加了 `.ant-btn-text`）。
+结果：**双主题 x 桌面/移动 4 组、9 个元素，视觉属性差异 = 0**，`tsc --noEmit` 与
+`npm run build` 均 exit 0。
+
+### 五、`GlobalAssets` 的 limit=200 是纯前端缺陷（后端本来就支持分页）
+
+```
+后端 global-asset.controller.ts:5   @Controller('api/global-assets')
+service 层                          page=1, limit=20 默认；qb.skip((page-1)*limit).take(limit)
+                                    返回 { items, total, page, limit }
+前端 GlobalAssets.tsx:90（改前）    params.set('limit','200')   ← 写死，且 total 被整个丢弃
+                                    分页控件出现次数 = 0
+```
+
+资产超过 200 条时后面**既不显示也不报错**。已改为每页 60 + 真分页控件，控件只在超过一页时出现。
+
+顺带堵掉分页**自己引入**的新坑：删掉最后一页的唯一资产后当前页越界、返回空数组，
+页面会显示「暂无资产」这个假象 → 加了 `lastPage` 页码钳制。
+
+切分类/改搜索都在事件处理器里同步 `setPage(1)`（不是放进 effect 里），React 18 自动批处理，
+避免先用旧页码多发一次请求再纠正。
+
+### 六、量到一个待拍板的真缺陷（未修）：静态 `Modal.confirm` 在暗色下是白底
+
+```
+antd 实装版本              6.4.3
+index.css:83               [data-theme=dark] .ant-modal-content{background:var(--card-bg)!important}
+前端源码里 ant-modal-container 出现次数 = 0
+实测 dark / 普通 Modal      .ant-modal-container bg = rgb(30,41,59)   ✓ 正常
+实测 dark / 静态 confirm    .ant-modal-container bg = rgb(255,255,255) ✗ 白底
+                            .ant-modal-header     bg = rgb(30,41,59)  ← 这条规则仍生效
+```
+
+antd v6 把 Modal 内容容器从 `.ant-modal-content` 改名 `.ant-modal-container`，所以 `index.css:83`
+是**死规则**；而紧邻的 `:84`（header）仍生效 —— 结果是「深色标题栏 + 白底正文」。
+普通 `<Modal>` 不受影响，因为它走 ConfigProvider 令牌。
+
+受影响的是 **15 处静态 `Modal.confirm/info` 调用点，分布在 12 个文件**（Canvas/index.tsx 4 处、
+Order/index.tsx 2 处、Generate/HistoryTable.tsx 2 处、Drama/{Create,EditAnalysis,GlobalAssets}、
+Editor/index.tsx、Generate/index.tsx、Viral/{index,ProjectDetail,ProjectList,TemplateList}），
+且几乎全是破坏性操作的确认弹窗。
+
+修法二选一，**待拍板**：
+- (a) 把 `index.css:83` 的选择器补上 `.ant-modal-container`。`--card-bg` 暗色 = `#1e293b`
+  = `rgb(30,41,59)`，与普通 Modal 从令牌拿到的值完全相同，所以对普通 Modal 零变化，
+  只修静态 confirm。**一行，风险极低**，但属全局 CSS。
+- (b) 把 15 处静态调用迁到 `App.useApp()` 的 `modal`，从根上吃主题上下文。工作量大。
+
+`tools/global-assets-page-probe.cjs` 的 A12b 断言已把「普通 Modal 底色 = rgb(30,41,59)」锁住，
+防止将来为修 confirm 动全局时把好的弄坏。
+
+### 七、另一个待拍板项：`<a>` 换字体那件事的前置
+
+若要继续把 hero / 套餐 / 移动端底栏那 5 个裸 `<button>` 也链接化，前置条件是加全局
+`button{font-family:inherit}` 重置。它同时会修掉一个既有的不一致（这些按钮现在用的是
+UA Arial，和全站其它文字不同），但会让现有按钮宽度轻微变化。
+
+
 ## 2026-12-02 部署上线：批次L（图鉴公开 + SEO meta + favicon）
 
 用户授权部署。上线内容 = 今天 5 个提交 `710cf19 / 4ae3b7a / 11e586e / 3786542 / 98a0cbb`。
