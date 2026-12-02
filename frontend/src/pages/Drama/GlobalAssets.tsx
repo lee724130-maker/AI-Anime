@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Typography, Button, Tag, Space, Spin, message, Modal,
-  Input, Select, Upload, Image, Progress,
+  Input, Select, Upload, Image, Progress, Pagination,
 } from 'antd';
 import {
   ArrowLeftOutlined, PlusOutlined, DeleteOutlined,
@@ -36,9 +36,17 @@ const TYPE_COLOR: Record<string, string> = {
   character: 'purple', prop: 'blue', scene: 'green', video: 'cyan', audio: 'orange',
 };
 
+// 批次M：原来这里写死 limit=200 且完全不使用后端返回的 total，也没有分页控件——
+// 资产一旦超过 200 条，后面的既看不到也不报错，是"看起来就这么多"的静默丢数据。
+// 后端 /api/global-assets 本来就支持 page/limit 并返回 total（qb.skip().take()），
+// 所以这是纯前端缺陷，改回来即可。60 是按卡片网格约 5 列 x 12 行取的。
+const PAGE_SIZE = 60;
+
 export default function GlobalAssetsPage() {
   const navigate = useNavigate();
   const [assets, setAssets] = useState<GlobalAsset[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [generatingSet, setGeneratingSet] = useState<Set<number>>(new Set());
   const [planSet, setPlanSet] = useState<Set<number>>(new Set());
@@ -87,9 +95,15 @@ export default function GlobalAssetsPage() {
       const params = new URLSearchParams();
       if (search) params.set('keyword', search);
       if (activeTab !== 'all') params.set('type', activeTab);
-      params.set('limit', '200');
+      params.set('page', String(page));
+      params.set('limit', String(PAGE_SIZE));
       const { data } = await api.get(`/api/global-assets?${params}`);
       setAssets(data.items || []);
+      setTotal(data.total || 0);
+      // 分页自己会引入一个新坑：删掉最后一页的唯一资产后，当前页越界、
+      // 返回空数组，页面会显示"暂无资产"这个假象。这里把页码钳回最后一页。
+      const lastPage = Math.max(1, Math.ceil((data.total || 0) / PAGE_SIZE));
+      if (page > lastPage) setPage(lastPage);
     } catch { message.error('加载大资产库失败'); }
     setLoading(false);
   };
@@ -103,6 +117,9 @@ export default function GlobalAssetsPage() {
 
   useEffect(() => {
     fetchData();
+  }, [activeTab, search, page]);
+
+  useEffect(() => {
     fetchStats();
   }, [activeTab, search]);
 
@@ -426,7 +443,7 @@ export default function GlobalAssetsPage() {
             prefix={<SearchOutlined />}
             placeholder="搜索资产名称..."
             value={search}
-            onChange={e => setSearch(e.target.value)}
+            onChange={e => { setSearch(e.target.value); setPage(1); }}
             allowClear
           />
           <div className="dga-tabs">
@@ -436,7 +453,7 @@ export default function GlobalAssetsPage() {
                 type="button"
                 className="dga-tab"
                 data-on={activeTab === it.key ? '1' : '0'}
-                onClick={() => setActiveTab(it.key)}
+                onClick={() => { setActiveTab(it.key); setPage(1); }}
               >
                 {it.label}
               </button>
@@ -477,6 +494,20 @@ export default function GlobalAssetsPage() {
           <Text className="dga-add__label">新增资产</Text>
         </div>
       </div>
+
+      {/* 批次M：分页控件。只在真的超过一页时出现，资产少时与改造前完全一致。 */}
+      {total > PAGE_SIZE && (
+        <div className="dga-pager">
+          <Pagination
+            current={page}
+            total={total}
+            pageSize={PAGE_SIZE}
+            showSizeChanger={false}
+            showTotal={(t) => `共 ${t} 项 · 第 ${page} / ${Math.ceil(t / PAGE_SIZE)} 页`}
+            onChange={(p) => { setPage(p); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+          />
+        </div>
+      )}
 
       {filteredAssets.length === 0 && !loading && (
         <div className="dga-empty">

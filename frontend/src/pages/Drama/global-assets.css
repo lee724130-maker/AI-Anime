@@ -294,6 +294,13 @@
 [data-theme=dark] .dga-card { border-color: var(--line-strong); }
 [data-theme=dark] .dga-card:hover { box-shadow: var(--shadow-3); }
 
+/* ---------- 分页（批次M） ---------- */
+/* 刻意只写布局，不覆盖 .ant-pagination-item-active 之类的颜色：
+   antd v6 的分页已经吃 ThemeConfig 的 colorPrimary（见 ThemeContext 的
+   DARK_TOKENS / LIGHT_TOKENS），手写死色会在浅色主题下和令牌打架。 */
+.dga-pager { display: flex; justify-content: center; margin-top: 4px; }
+.dga-pager .ant-pagination-total-text { color: var(--text-muted); }
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 640px) {
   .dga-search.ant-input-affix-wrapper { width: 100%; }
