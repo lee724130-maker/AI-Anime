@@ -1,5 +1,114 @@
 # 修复日志
 
+## 2026-12-02 部署上线：批次L（图鉴公开 + SEO meta + favicon）
+
+用户授权部署。上线内容 = 今天 5 个提交 `710cf19 / 4ae3b7a / 11e586e / 3786542 / 98a0cbb`。
+
+### 部署前实测基线（用于对照，不是事后编的）
+
+| 生产上线前 | 值 |
+|---|---|
+| 前端入口 | `index-Dv8JAyB0.js` |
+| `sitemap.xml` | 1354 B（2 个 URL） |
+| `robots.txt` | 1426 B |
+| `favicon.ico` / `og-image.jpg` | **都不存在** |
+| `index.html` 里 `og:image` 次数 | **0** |
+| `backend/dist/src/main.js` | Dec 1 16:34 |
+| 磁盘 | 56%，17G 可用 |
+
+端口实测：`TCP 22 = True`（Ping False 属正常，ICMP 被禁）。SSH 免密成功，主机 `iZf8z0wpdj6cawby3gk18wZ`。
+
+### 构建与打包
+
+- 后端用**独立 outDir** 全新构建（`npx tsc -p tsconfig.json --outDir dist-deploy`），
+  顶层确认只有 `scripts/src/test` —— 这是为了躲开 11-30 踩过的**扁平陈旧树**陷阱
+  （`tsconfig.build.json` 有 `rootDir:"./src"` 会产出 `dist/main.js`，而 pm2 入口是 `dist/src/main.js`）。
+  打包时排除 `test/`，与生产布局一致 → 444 文件。
+- 前端 `npm run build` EXIT=0，`3191 modules transformed`，新入口 `index-CY2XjUZY.js`。
+- 4 个静态文件 `dist/` 与 `public/` **大小逐字节一致**。
+- 打包用 **tar.gz**（不是 zip —— PS 5.1 的 zip 写反斜杠条目名，`unzip` 恒返回非零）。
+  校验：backend/frontend 条目**反斜杠 0**、`test/` 条目 0、关键文件全在。
+
+### 一次被自己的守卫拦下的失误
+
+第一次执行部署脚本**在第 0 步就退出，线上零改动**（事后确认入口仍是 `index-Dv8JAyB0.js`、
+无 `dist.new`、无 `dist.old-*`）。原因是我把 `Get-FileHash` 的**大写** SHA 和 `sha256sum` 的
+**小写** SHA 直接字符串比较 → 把完好的包误判成损坏。哈希本身完全一致。
+修成统一转小写后重跑。教训：**跨工具比哈希必须先归一化大小写**，`sha256sum` 小写、PowerShell 大写。
+
+### 部署脚本的顺序（比 deploy.md 的做法更安全）
+
+deploy.md 是「先 `mv dist dist_bak` 再解包再验」—— 意味着验证失败时线上已经被动了。
+本次改成：
+
+```
+建带时间戳回滚归档（tar tzf 校验可读）
+→ 解到 dist.new（线上 dist 未触碰）
+→ 切换前预检（不过就删掉 dist.new 退出，线上零改动）
+→ 才 mv 切换目录（旧版保留为 dist.old-<ts>，不删）
+→ 才 pm2 restart
+→ 健康检查失败则自动从回滚归档还原并再次重启
+```
+
+预检实际结果：`security 模块 18 文件`、`controller 引用 public 装饰器 2`、
+`index.html og:image=6`、**`静态 canonical=0`**（关键负面断言）、`favicon.ico 头 00000100`、
+`sitemap URL=3`、`index-*.js 数量=1`。
+
+回滚点：`/home/www/ai-anime/rollback/20261202-162429/`（backend 479,200 B / frontend 644,887 B，
+两个都 `tar tzf` 校验过可读）。
+
+### 上线后健康检查（脚本内，全过）
+
+```
+api/user/profile(应401) = 401      站点根(应200) = 200      未签名 static(应403) = 403
+匿名读图鉴目录(应200)   = 200      匿名读项目列表(应401) = 401     匿名调导入接口(应401) = 401
+sitemap.xml => 200|2092|text/xml   robots.txt => 200|1774|text/plain
+favicon.ico => 200|3953|image/x-icon   og-image.jpg => 200|188911|image/jpeg
+pm2 online restarts=65  collation 报错累计 = 0  近 400 行 ERROR = 0
+```
+
+**三条安全边界是本次最关键的**：`@Public()` 只放开了目录读接口，同控制器的
+项目列表和**导入接口**在生产上仍实测 401；未签名 `/static` 仍 403，
+证明 11-23 那批安全修复没被这次上线破坏。
+
+### 生产站双主题验证（`prod-verify.cjs`，43 项全过 / 0 问题）
+
+全程匿名、只读、零写库、零生成调用。
+
+| 场景 | 结果 |
+|---|---|
+| 入口产物 | `index-CY2XjUZY.js`（上线前 `index-Dv8JAyB0.js`）✓ |
+| `/open-gallery` 暗/浅 | 主题正确、**没被弹回 /login**、PublicShell 生效、**48 张真实素材卡**、**外链图 48/48 加载**、裂图 0、JS 错误 0、无横向溢出 |
+| 侧栏底色（双主题真实值） | 暗 `rgb(15,23,42)` / 浅 `rgb(255,255,255)` |
+| canonical | `/open-gallery` → 正确；`/` → 正确；**`/drama` → null 且落地 /login** |
+| og / twitter | og:url 与 canonical 一致；og:image 不在 `/static/`；`twitter:card=summary_large_image` |
+| JSON-LD | 可解析、`@type=WebApplication`、**不含 aggregateRating/offers** |
+| 首页可抓取链接 | `["/open-gallery"]` —— **上线前是 0 个** |
+| 静态资源 | sitemap 200/2092/3 个 loc 含 open-gallery；robots 不挡 open-gallery 且保留 Sitemap 行；favicon 200/3953/`image/x-icon`；og-image 200/188911 |
+| 未签名 `/static` | **403** |
+
+又出现一次 `robots.txt bytes=2904`（Playwright）vs **1774**（curl，同一份生产文件）——
+这是同一个 latin-1 假读数的又一次交叉印证，文件正确。
+
+### 服务器清理
+
+`/tmp/deploy1202/` 的两个 tar.gz 与脚本已删除（11-30 那次教训：留在服务器上的陈旧包会被误用）。
+`dist.old-20261202-162429` 两份**刻意保留**未删，作为回滚点之外的第二退路。
+
+### 现在生产状态
+
+`/open-gallery` 已可被匿名与搜索引擎访问；sitemap 3 个 URL；全站有 og/twitter/JSON-LD；
+canonical 按路由动态维护；favicon.ico 与 og-image.jpg 上线。
+**GSC 侧仍需你操作**：重新提交/测试 sitemap，等 Google 定时重读（截至今天 16:20，
+Google 对 `/sitemap.xml` 的历史请求仍是昨天那 2 次 live test）。
+
+### 仍未做（等你决定）
+
+- `www` DNS 记录（你加）→ 之后启用 `ops/nginx/www-301.conf`
+- `AppShell` 的 `Drawer width={260}` → `size={260}`（一行，全站 15 页 console 告警）
+- `lang="zh-CN"` 与海外定位；其余 12 处 `onClick` 改 `<a>`
+- 站内 `notify` 告警模块（放弃 Zapier 后，治"静默失败没人喊"的正解）
+
 ## 2026-12-02 批次L 续：SEO meta 标签 + 真 favicon.ico（第2、3项）
 
 接批次L 第1项（`/open-gallery` 公开）之后，继续做用户批准的 4 项里的第 2、3 项。
