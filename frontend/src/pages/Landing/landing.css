@@ -708,3 +708,24 @@ a.lp-topbar__brand { color: inherit; text-decoration: none; }
   .lp-plans { flex-direction: column; align-items: center; }
   .lp-plan { flex: none; width: 100%; max-width: 320px; }
 }
+
+/* ── 批次M2：裸 <button> CTA 换成 <a href> 后的 UA 差异抹平 ──────────────
+   这三类按钮原来是 <button>，浏览器 UA 样式表给了它：inline-block 盒、
+   文字水平垂直居中、无下划线、以及平台默认字体。换成 <a> 后：
+     - <a> 是 inline → height/padding 的盒模型行为不同，必须给盒；
+     - <a> 不会把文字垂直居中 → 用 flex 复刻（display 因此必然与基线不同，
+       这是探针里唯一的"预期差异"，包围盒 box 仍要求逐像素一致）；
+     - <a> 默认带下划线、颜色是 -webkit-link；
+     - 字体这一条已由 index.css 的 button{font-family:inherit} 全局解决，
+       两边都继承 :root 的字体栈，所以这里不需要再钉 font-family。
+   放在文件末尾是为了让它的特异性(0,1,1)稳定压过 .lp-hero__btn 等单类规则。 */
+a.lp-hero__btn,
+a.lp-plan__buy,
+a.lp-mbar__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  text-align: center;
+  line-height: normal;
+}

@@ -225,12 +225,16 @@ export default function Landing() {
               </button>
             ) : (
               <>
-                <button className="lp-hero__btn" onClick={() => navigate('/register')}>
+                {/* 批次M2：这两个是爬虫看得到的主 CTA，换成 <Link>。
+                    前置条件是 index.css 里已加 button{font-family:inherit}——
+                    没有它，button→a 会让字形从 UA 的 Arial 变成继承的 Segoe UI。
+                    <a> 没有 button 的 UA 垂直居中，靠 landing.css 里 flex 复刻。 */}
+                <Link to="/register" className="lp-hero__btn">
                   免费开始创作
-                </button>
-                <button className="lp-hero__btn lp-hero__btn--ghost" onClick={() => navigate('/login')}>
+                </Link>
+                <Link to="/login" className="lp-hero__btn lp-hero__btn--ghost">
                   已有账号？登录
-                </button>
+                </Link>
               </>
             )}
           </div>
@@ -368,12 +372,19 @@ export default function Landing() {
                 <div className="lp-plan__name">{plan.name}</div>
                 <div className="lp-plan__price">{plan.price}</div>
                 <div className="lp-plan__credits">{plan.credits} 算力</div>
-                <button
-                  className="lp-plan__buy"
-                  onClick={() => navigate(isAuthed ? '/order' : '/register')}
-                >
-                  立即购买
-                </button>
+                {/* 批次M2：登录态走 /order（登录墙页，爬虫看不到，保持 button），
+                    未登录走 /register（在 sitemap 里，换成可抓取的 <a>）。
+                    原来是一个三元塞进同一个 onClick，爬虫虽然看不到 href 但这里必须分流，
+                    否则给 <a> 写 /order 反而引导 Google 去抓登录墙页。 */}
+                {isAuthed ? (
+                  <button className="lp-plan__buy" onClick={() => navigate('/order')}>
+                    立即购买
+                  </button>
+                ) : (
+                  <Link to="/register" className="lp-plan__buy">
+                    立即购买
+                  </Link>
+                )}
               </div>
             ))}
           </div>
@@ -507,12 +518,12 @@ export default function Landing() {
             </button>
           ) : (
             <>
-              <button className="lp-mbar__btn" onClick={() => navigate('/register')}>
+              <Link to="/register" className="lp-mbar__btn">
                 免费开始创作
-              </button>
-              <button className="lp-mbar__btn lp-mbar__btn--ghost" onClick={() => navigate('/login')}>
+              </Link>
+              <Link to="/login" className="lp-mbar__btn lp-mbar__btn--ghost">
                 登录
-              </button>
+              </Link>
             </>
           )}
         </div>
