@@ -1,5 +1,177 @@
 # 修复日志
 
+## 明日开工入口（2026-12-03）
+
+**状态快照**（全部实测，非推断）：
+
+```
+远端 main = f477e6b   工作区干净   未推送 0   2026-12-02 共 20 个提交
+生产入口 = assets/index-DSwN_9t5.js（批次M+M2 已上线）
+生产 feature_releases = 4 行（rel6 漫画工作室海报已上线，priority 110 排第一）
+生产 pm2 = online  restarts=65  collation 报错累计 0   磁盘 56% 剩 17G
+生产回滚点 = /home/www/ai-anime/rollback/frontend-dist-20261202-175757.tar.gz
+           + /home/www/ai-anime/frontend/dist.old-20261202-175757
+本地 :3000 = 401（未被我重启）   本地 :5173 = 200   MySQL/Redis 在跑
+notify = 代码已完成并验证（22/22），未部署
+```
+
+### ⚠️ 第一件事：别急着跑 `npm run build`
+
+现在 `backend/dist` 是**嵌套树** `dist/src/main.js`（439 文件，我实测可启动），
+但 `tsconfig.build.json` 已用 `git checkout` **还原成 `rootDir: "./src"`**。
+所以明天只要跑一次 `npm run build`，它就会（因为 `deleteOutDir: true`）**再次删掉
+`dist/src/`**，产出扁平 `dist/main.js`，而本地服务与生产 pm2 的入口都是 `dist/src/main.js`
+→ 一旦重启就起不来。这正是 2026-12-02 我踩过并已还原的那个坑。
+
+构建前备份仍在：`%TEMP%\qwenwork\backup-landing-M\dist-before-notify`（878 文件，嵌套树）。
+
+**先做下面的决策 3（选方案 1 还是 2），再动构建。**
+
+### 决策 1：告警邮箱（明天先解决这个，它是 notify 生效的前提）
+
+你忘了 `SMTP_USER` 是哪个地址。查法（只看用户名/域名，不打印口令）：
+
+```bash
+ssh -i ~/.ssh/id_ed25519_ai_anime root@47.121.137.131 \
+  "grep -oP '(?<=^SMTP_USER=).*' /home/www/ai-anime/backend/.env; grep -oP '(?<=^SMTP_HOST=).*' /home/www/ai-anime/backend/.env"
+```
+
+然后二选一：
+
+- **A（推荐，地址不经过我）** 你在宝塔 MySQL 执行：
+  ```sql
+  INSERT INTO system_configs (config_key, config_value, description)
+  VALUES ('notify_alert_email','你的邮箱','运维告警收件人')
+  ON DUPLICATE KEY UPDATE config_value = VALUES(config_value);
+  ```
+- **B** 你把地址发我，我写进去（需你授权一次生产库写入）。
+
+建议收件人就用发件那个邮箱本身 —— 跨服务商（QQ→Gmail/Outlook）最容易进垃圾箱。
+
+**注意**：`admin.service.ts:647` 的白名单不含 `notify_*`，且 `:669` 对未知 key 是
+**静默跳过不报错**；而本仓库前端**没有任何 admin 页面**（`pages/` 下无 Admin、
+无 `/admin` 路由、零处调用 `system/config`）。所以"在后台填配置"这条路暂时不存在。
+
+### 决策 2：验证 notify 邮件通路（配好邮箱后做，不需要测试邮件端点）
+
+我没写测试端点。验证方法：
+
+```sql
+UPDATE system_configs SET config_value='10' WHERE config_key='notify_alert_disk_pct';
+```
+→ 重启后端 → 代码里 `@Timeout(60_000)` 在启动 60 秒后跑磁盘检查 → 生产磁盘 56% ≥ 10%
+→ 触发真实告警。判据两处：
+1. **我能自证**：日志出现 `告警已发送：[AI-Anime 告警] 磁盘使用率 ...`
+   （`notify.service.ts:124-125` 是 `sendMail()` 成功返回后才打，即 SMTP 已接受）；
+2. **只有你能确认**：邮件进了收件箱还是垃圾箱。
+
+完事后改回：`UPDATE system_configs SET config_value='85' WHERE config_key='notify_alert_disk_pct';`
+
+### 决策 3：构建产物收口（两个方案都已实测可启动，我推荐方案 2）
+
+| | 改什么 | 产物 | 启动实测 |
+|---|---|---|---|
+| 方案 1 统一到扁平 | 生产 pm2 入口 → `dist/main.js` | 扁平 | `:3010` `/api/user/profile` **401** ✓ |
+| **方案 2 统一到嵌套**（推荐） | `tsconfig.build.json` 的 `rootDir` 改 `"."`（**不用加 include**，`exclude` 已排 test/scripts）+ `start:prod` 改 `node dist/src/main.js` | `dist/src/main.js`，无扁平残留，未混入 test/scripts，439 文件 | `/api/user/profile` **401** ✓ 且 `open-gallery` **200** ✓ |
+
+推荐 2 的理由：让 `npm run build` 的产物与生产实际路径一致，且不动线上进程配置
+（改 pm2 入口一旦写错，重启即失联，回滚窗口更窄）。
+
+### 决策 4：支付告警正文要不要去掉 `buyer_logon_id`
+
+`payment.controller.ts` 的 `pay-order-missing` / `pay-amount-mismatch` 两条正文里含
+`buyer_logon_id`（买家登录账号，通常是手机号或邮箱）—— 属用户 PII，走明文 SMTP 且永久
+留在你邮箱。我加它只为定位是哪笔钱。你说一句我就改成只留 `out_trade_no`。
+
+### 决策 5：是否授权部署 notify（后端改动 → 需重启 pm2）
+
+部署前必做：`Test-NetConnection 47.121.137.131 -Port 22`（安全组放行**失效过两次**）。
+部署用今天的成熟流程：独立 outDir 全新构建 → tar.gz → **SHA 必须 `ToLower()` 归一**
+（`Get-FileHash` 输出大写、`sha256sum` 小写，我 2026-12-02 因此误判过包损坏）→
+回滚归档并 `tar tzf` 校验 → 解到 `dist.new` → 切换前预检 → 才 `mv` → 才重启 → 健康检查。
+**注意 pm2 入口是嵌套树** `backend/dist/src/main.js`。
+部署后必查：`/api/user/profile` 401、未签名 `/static` 403、匿名 `open-gallery` 200、
+匿名项目列表 401、匿名导入 401、`pm2 ls` online、collation 报错仍为 0。
+
+---
+
+### 只有你能做的事（我做不了）
+
+1. **GSC 重新提交 sitemap** —— 要登录你的 Google 账号。线上 `sitemap.xml` 已是
+   2092 B / 3 个 URL（`/`、`/open-gallery`、`/register`）。属性是「URL 前缀」型，
+   Add sitemap 输入框**只填** `sitemap.xml`（框左边已自带域名）。
+   提交后可对 `https://anime.leesystem.xyz/` 点 REQUEST INDEXING，
+   **不要**对 `sitemap.xml` 本身点。
+   提交完告诉我，我查 nginx 日志确认 `66.249.x` 是否真抓到了 2092 字节
+   （截至 2026-12-02 16:20，Google 对 `/sitemap.xml` 历史只有 2 次请求，全是手动 live test）。
+2. **阿里云 DNS 加 `www` 记录**（若要启用 www 301）。但注意：证书 SAN 只含裸域，
+   **只加 DNS 会让用户看到证书警告**，须先签双域名证书。我 2026-12-02 已建议
+   这件事可以永久搁置（单一主机名正是 Google 想要的，`ops/nginx/www-301.conf` 刻意未部署）。
+
+---
+
+### 待办队列（按性价比排序，不含上面 5 个决策）
+
+| 优先级 | 事项 | 说明 |
+|---|---|---|
+| 高 | **notify 上线后跑通一次真实告警** | 否则等于没做 |
+| 中 | `AppShell` 的 `Drawer width={260}` → `size={260}` | **一行**，消掉全站 15 页 console 告警；共用组件，需授权 |
+| 中 | 静态 `Modal.confirm` 迁 `App.useApp()`（方案 b） | 彻底解；15 处调用点分布在 12 个文件。CSS 已兜住，不急 |
+| 中 | `--text-placeholder` 对比度 | 暗 3.58 / 浅 3.67，仍低于 AA 4.5；是 antd 全局 token，需授权 |
+| 低 | `index.html` 的 `lang="zh-CN"` 与海外定位不一致 | 产品决策，非纯技术 |
+| 低 | J-2b 活规则搬迁 / J-3 内联样式清理 | 零视觉收益 + 特异性翻转风险（批次 F 踩过：暗色正常、浅色才坏） |
+| 低 | 样式债 B 类 4 文件 14 hex、C 类 14 文件 38 hex | A 类必修已归零 |
+| 低 | Agnes 双线路启用 | 实测仅 1.41x（国际站每张慢约 5s）；且历史日志有 `HTTP 429 请登录platform进行实名认证` —— **先去 Agnes 平台确认实名认证状态**再决定要不要开 |
+| 低 | 数据质量欠账 | `viral_frames_*` 被引用但磁盘不存在；`viral_projects.scenes[].videoPath` 存绝对服务器路径；`drama_episodes.id=2` 的 `project_id=7` 是孤儿行；`generation_tasks` 里 `credit_cost=10` 但 `credits_charged=1` 语义易误读 |
+| 低 | 补一个真正的 admin 配置页 | 后端 admin API 有 427 行控制器，但本仓库前端零个 admin 页面 —— 缺口很大，值得单开一批 |
+
+### 本轮新增的测量坑（已写进代码注释，这里汇总）
+
+- `Get-FileHash` 大写 vs `sha256sum` 小写 → 跨工具比哈希必须先 `ToLower()`。
+- `Get-Content -Raw` 把 UTF-8 按 ANSI 解码 → 中文注释会吞掉 ASCII 子串，
+  我因此把 `og:image` 数成 5（实际 6）。**数字节要用 `[IO.File]::ReadAllBytes` + ASCII 视角**。
+- 只 grep 入口 CSS 会漏懒加载 chunk → `dga-pager` 实际在 `GlobalAssets-*.css` 里，我误报过一次。
+- grep 模式里的 `%`、引号、`\(`、`<` 会被 PowerShell 吃掉 → 复杂命令一律写成脚本文件再执行。
+- `require()` 按**脚本所在目录**解析，`process.chdir` 改不了 → 从 `tools/` 引 backend 依赖要写绝对路径（我踩了两次）。
+- `nest build` **没有** `--outDir` 参数；配合 `rootDir:"."` 误用会把编译产物吐进 `backend/src/`（447 个文件，已清理）。
+- `addInitScript` 每次导航都重跑 → 换主题必须开新 context，`evaluate`+`reload` 测不准。
+- 溢出判据不能只看 `scrollHeight > clientHeight`（`overflow:visible` 且居中时误报，见下）。
+- 静态扫 antd 类名判死规则**不可靠**（很多类名来自 `rc-*` 子包或跨组件共享样式），
+  我用它把仍生效的 `.ant-modal-header` 误判成死规则，结论已整体撤回。
+
+### 可复用的验证工具
+
+```powershell
+$env:PW="D:/AI-Anime/frontend/node_modules/playwright-core"
+$env:EXE="C:/Program Files/Google/Chrome/Application/chrome.exe"
+# 首页可抓取链接 + 双主题双视口计算属性/包围盒 diff（可打生产：$env:BASE）
+node D:\AI-Anime\tools\landing-link-probe.cjs baseline
+node D:\AI-Anime\tools\landing-link-probe.cjs after
+node D:\AI-Anime\tools\landing-link-probe.cjs diff
+node D:\AI-Anime\tools\landing-link-probe.cjs prod     # 需先设 $env:BASE
+# 大资产库分页 24 项断言
+node D:\AI-Anime\tools\global-assets-page-probe.cjs
+# notify 的 DI 图 + 行为 22 项断言（第二个参数指编译产物目录）
+node D:\AI-Anime\tools\notify-di-test.cjs D:/AI-Anime/backend/dist
+# 其它既有工具
+node D:\AI-Anime\tools\ui-inventory.cjs
+node D:\AI-Anime\tools\cleanup-coverage-check.cjs
+node D:\AI-Anime\tools\agnes-lanes-check.cjs
+node D:\AI-Anime\tools\probe-ui.cjs <route> <前缀> [dark|light]
+```
+
+### 明天开工的第一条命令（确认状态没变）
+
+```powershell
+$g="C:\Program Files\Git\cmd\git.exe"
+& $g -C D:\AI-Anime log --oneline -3
+& $g -C D:\AI-Anime status --short
+Test-Path D:\AI-Anime\backend\dist\src\main.js   # True = 嵌套树还在，本地可重启
+```
+
+---
+
+
 ## 2026-12-02 收尾核查：撤回一个误报 + 把构建方案验证到位
 
 ### 一、撤回：`/open-gallery` 那处"溢出"不是缺陷，是我的判据太糙
