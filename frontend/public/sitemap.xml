@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  AI-Anime 站点地图 · 2026-12-01
+  AI-Anime 站点地图 · 2026-12-02 更新
 
   ⚠️ 这里只收录**无登录态也能真正渲染出内容**的页面。
   依据不是读路由守卫代码猜的，而是用无 token 的 headless 浏览器逐个实测生产站的落点：
@@ -9,17 +9,30 @@
   把需要登录的路径写进 sitemap 只会让 Google 抓到一堆登录页壳子，
   既浪费抓取预算，也可能把这些空壳当成独立页面收录，属于负优化。
 
+  2026-12-02 批次L：/open-gallery（开源图鉴，CC0 人像/造型/服装/姿势素材）
+  已改为匿名可浏览 —— App.tsx 的路由从 <Shelled> 换成 <PublicOrShell>，
+  后端 GET /api/comic-studio/open-gallery 加 @Public()（导入接口仍要求登录）。
+  因此本页现在可以收录。收录前已实测：匿名无 token 能渲染出真实图片网格。
+
   /login 刻意没有收录：老用户本就知道它，对搜索没有价值，
   把它提交给 Google 反而可能让登录页参与竞争排名。如需加入告诉我。
 
   lastmod 取自各页面组件在 git 里的最后一次提交日期，不是手填的估计值。
+  图片全部来自第三方 CC0 仓库 hruiccc.github.io，不经本站 /static/，
+  所以不受本站 HMAC 签名 URL 策略影响，爬虫能直接取到缩略图。
 -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://anime.leesystem.xyz/</loc>
-    <lastmod>2026-11-24</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://anime.leesystem.xyz/open-gallery</loc>
+    <lastmod>2026-12-02</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
   </url>
   <url>
     <loc>https://anime.leesystem.xyz/register</loc>
