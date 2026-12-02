@@ -1,12 +1,82 @@
 # 修复日志
 
-## 2026-12-02 批次M（首页可抓取链接 + 大资产库真分页）—— 待部署
+## 2026-12-02 部署上线：批次M + M2 + rel6 海报（用户授权）
+
+一次窗口做完三件事。**backend 零改动**（`git diff --name-only 9fbcc9b..HEAD -- backend/` = 0 文件），
+所以是纯前端部署，**不重启 pm2**（实测 pm2 `restarts` 仍是 65、`online`、uptime 连续）。
+
+### 部署内容
+
+| 提交 | 内容 |
+|---|---|
+| `70f1991` | Landing 品牌 + 登录 + 免费注册改为 `<a>` |
+| `c0a051a` | `tools/landing-link-probe.cjs` + `.gitignore` 忽略 `.probe-out/` |
+| `cc21c35` | GlobalAssets 真分页（修 limit=200 静默截断） |
+| `53a330d` | `tools/global-assets-page-probe.cjs`（22 项断言） |
+| `e79f40c` | index.css 两处全局修正（antd v6 Modal 容器 + button 字体继承） |
+| `9688cb7` | Landing 剩余 5 处裸 button CTA 改为 `<a>` |
+| `e1f77e6` | 两个探针升级为回归门禁 |
+
+### 部署前实测（切换前线上基线）
+
+入口 `index-CY2XjUZY.js` / `index.html 4583 B` / `sitemap 2092 B`。
+
+### 部署后实测
+
+```
+served 入口      = index-DSwN_9t5.js          sitemap = 200|2092
+favicon.ico      = 200|3953                   og-image.jpg = 200|188911
+入口 CSS         = 200                        GlobalAssets CSS chunk = 200|8329
+站点根 = 200    api/user/profile = 401    未签名 static = 403
+匿名 open-gallery = 200    匿名项目列表 = 401    匿名导入 = 401
+collation 报错累计 = 0    近 300 行 ERROR = 0    pm2 online restarts=65
+磁盘 56% 已用 剩 17G    rollback 占用 7.0M
+```
+
+回滚点：`/home/www/ai-anime/rollback/frontend-dist-20261202-175757.tar.gz`
+（另一退路 `/home/www/ai-anime/frontend/dist.old-20261202-175757`）
+
+生产站用 `landing-link-probe.cjs` 直接复验（不注入 token = 爬虫视角）：
+**可抓取锚点 9（桌面）/ 11（移动），与本地逐项一致，JS 错误 0，双主题正确。**
+
+### rel6 海报上线（生产库写入，已授权）
+
+```
+执行前 feature_releases = 3 行，link_url='/comic-studio' 已存在? = 0
+备份表 feature_releases_bak_20261202 = 3 行（与主表一致）
+PNG 落位 /home/www/ai-anime/backend/output/promo_cover_rel6.png
+        1,374,429 B  root:root 644（与 rel3/4/5 完全一致）
+        SHA256 = 74f869a0fbfd0ef0f47b887e35035df23212893988728ab3e7a937b7e0673a35（与本地逐字符一致）
+        magic = 89504e470d0a1a0a
+种子 mysql 退出码 = 0
+执行后 = 4 行，新增 id=4 漫画工作室 | online | priority 110（排第一）| HOT | /static/promo_cover_rel6.png
+comic-studio 行数 = 1（恰好一条，无重复）
+cover_url 含签名/? 的脏数据 = 0
+再跑一次种子 = 仍 4 行（幂等成立，靠 NOT EXISTS 按 link_url 判重）
+未签名 /static/promo_cover_rel6.png = 403（安全边界未被破坏）
+```
+
+签名链路已核实而非假设：`file-security.module.ts:20` 用 `APP_INTERCEPTOR` **全局**绑定
+`SignStaticUrlsInterceptor`，而该拦截器（`:63`）是遍历响应里所有以 `/static/` 开头的字符串
+并签名，与字段名无关；`promo.service.ts:33 getPromo()` 取 `status='online'` 按 `priority DESC`。
+所以新行的 `cover_url` 会自动带签名，前端零改动即可显示。
+
+**清理安全**：`cleanup.service.ts:209` 的引用 UNION 明确包含
+`feature_releases.cover_url`，所以这张海报不会被 30 天孤儿清理删掉。
+（我一度以为它不在引用集里 —— 那是因为我 grep 的模式含 `%` 和引号被 shell 吃掉，
+误报了一次，已核实更正。）
+
+唯一没能自己做完的：**带登录态的生产视觉确认**。`/dashboard`「新功能上新」第一张卡是否是
+漫画工作室海报，需要你在已登录状态下看一眼 —— 我没有生产账号凭据，也不该去取。
+
+
+## 2026-12-02 批次M（首页可抓取链接 + 大资产库真分页）—— 已上线（见上一条部署记录）
 
 部署完批次L 之后的续做。范围刻意限定在「不需要额外授权」的两件事：都在既有
 改造范围内的页面、不碰共用组件、不动生产、不调计费接口。
 
 提交：`70f1991` feat(seo) / `c0a051a` chore(tools) / `cc21c35` fix(drama) / `53a330d` chore(tools)。
-构建产物入口已变为 `index-DCgsnJJS.js`（生产仍是 `index-CY2XjUZY.js`）→ **本批需部署才生效**。
+（本批与后续 M2 已在同一次窗口上线，见上一条部署记录；线上入口现为 `index-DSwN_9t5.js`。）
 
 ### 一、更正我上次的一个说法：不是「剩余 12 处都要改成 `<a>`」
 
@@ -80,7 +150,7 @@ service 层                          page=1, limit=20 默认；qb.skip((page-1)*
 切分类/改搜索都在事件处理器里同步 `setPage(1)`（不是放进 effect 里），React 18 自动批处理，
 避免先用旧页码多发一次请求再纠正。
 
-### 六、量到一个待拍板的真缺陷（未修）：静态 `Modal.confirm` 在暗色下是白底
+### 六、静态 `Modal.confirm` 暗色白底 —— 已在批次M2 修复（`e79f40c`），下面保留发现过程
 
 ```
 antd 实装版本              6.4.3
@@ -100,20 +170,40 @@ Order/index.tsx 2 处、Generate/HistoryTable.tsx 2 处、Drama/{Create,EditAnal
 Editor/index.tsx、Generate/index.tsx、Viral/{index,ProjectDetail,ProjectList,TemplateList}），
 且几乎全是破坏性操作的确认弹窗。
 
-修法二选一，**待拍板**：
-- (a) 把 `index.css:83` 的选择器补上 `.ant-modal-container`。`--card-bg` 暗色 = `#1e293b`
-  = `rgb(30,41,59)`，与普通 Modal 从令牌拿到的值完全相同，所以对普通 Modal 零变化，
-  只修静态 confirm。**一行，风险极低**，但属全局 CSS。
+当时给的修法是二选一：
+
+- (a) 把 `index.css` 那条的选择器补上 `.ant-modal-container`。`--card-bg` 暗色 = `#1e293b`
+  = `rgb(30,41,59)`，与普通 Modal 从令牌拿到的值完全相同，所以对普通 Modal 零变化。
 - (b) 把 15 处静态调用迁到 `App.useApp()` 的 `modal`，从根上吃主题上下文。工作量大。
 
-`tools/global-assets-page-probe.cjs` 的 A12b 断言已把「普通 Modal 底色 = rgb(30,41,59)」锁住，
-防止将来为修 confirm 动全局时把好的弄坏。
+**用户选 (a)，已实施。** 但实施时发现问题比"一行"深：静态 confirm 的
+`confirm-title` / `confirm-content` 是 antd 默认的 `rgba(0,0,0,.88)` 黑字（改造前白底时
+对比 21，可读）。**只把容器改暗就会变成黑字黑底（对比 1.4）不可读**，所以必须连文字色
+一起补 —— 这两条不是可选项。最终 index.css 里是三条规则而不是一条。
 
-### 七、另一个待拍板项：`<a>` 换字体那件事的前置
+改后实测（暗色）：容器 `rgb(30,41,59)`、标题 `rgb(241,245,249)` 对比 13.35、
+说明 `rgb(163,177,197)` 对比 6.72，均达 WCAG AA；浅色零变化（规则限定 `[data-theme=dark]`）。
+`tools/global-assets-page-probe.cjs` 的 A13/A13b/A13c 已把这三项锁成回归门禁，
+A12b 继续锁住「普通 Modal 底色 = rgb(30,41,59)」不被将来误改。
 
-若要继续把 hero / 套餐 / 移动端底栏那 5 个裸 `<button>` 也链接化，前置条件是加全局
-`button{font-family:inherit}` 重置。它同时会修掉一个既有的不一致（这些按钮现在用的是
-UA Arial，和全站其它文字不同），但会让现有按钮宽度轻微变化。
+方案 (b) 未做，仍是更彻底的长期解（15 处调用点分布在 12 个文件）。
+
+### 七、`button{font-family:inherit}` 全局重置 —— 已实施（`e79f40c`）
+
+用户授权后加了这条重置，并据此把 hero / 套餐 / 移动端底栏那 5 个裸 `<button>` 也链接化
+（`9688cb7`）。实测数据：
+
+- 18 个裸按钮字体归一到站内字体栈；**antd `.ant-btn` 字体变化数 = 0**
+  （antd 用 class 选择器下发 font-family，特异性高于元素选择器 —— 这是测出来的，不是推断）
+- **新增溢出 = 0**（逐个裸按钮比 `scrollWidth/clientWidth` 与 `scrollHeight/clientHeight`）
+- 覆盖 `/`、`/generate`、`/drama/create`、`/global-assets`、`/open-gallery`、
+  `/drama/1/{episodes,edit-analysis}`、`/viral`、`/comic-studio`、`/drama` 共 36 个裸按钮
+- `/dashboard`(Home) 与 `/order` 在桩下会崩（`works.modules`、`plans.map` 等，
+  是**我的桩形状给错**，真实后端契约是数组/带 modules 的对象，已核实非应用缺陷），
+  所以这两个路由没做浏览器比较；改用静态核查补：Home 的 `ltv-*` 按钮全部带
+  `min-width:0` + `white-space:nowrap` + `text-overflow:ellipsis` 或本身 auto 宽度，
+  **不存在"定宽且无省略号"的组合**，字体变宽最多触发省略号，不会溢出。
+- `/open-gallery` 有 1 处溢出是**改造前基线就存在**的，非本次引入。
 
 
 ## 2026-12-02 部署上线：批次L（图鉴公开 + SEO meta + favicon）

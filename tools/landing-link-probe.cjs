@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const PW = process.env.PW || 'D:/AI-Anime/frontend/node_modules/playwright-core';
 const EXE = process.env.EXE || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const BASE = 'http://localhost:5173/';
+const BASE = process.env.BASE || 'http://localhost:5173/';
 const OUT_DIR = path.join(__dirname, '..', '.probe-out');
 const pw = require(PW);
 
