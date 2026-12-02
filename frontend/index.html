@@ -2,11 +2,52 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- 两个 icon 都要：浏览器/Google 会直接请求 /favicon.ico，而此前站点没有这个文件，
+         被 nginx 的 try_files 回退成 200 + index.html（实测 Googlebot 两天都撞上过）。
+         顺序刻意是 ico 在前、svg 在后：老浏览器取 ico，支持 SVG 的取 svg。
+         favicon.ico 由 public/favicon.svg 栅格化生成（16/32/48 三档，PNG 载荷）。 -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#6C5CE7" />
     <meta name="description" content="AI 动漫短剧创作平台：文生图、文生视频、短剧剧本智能生成" />
     <title>AI 动漫短剧创作平台</title>
+
+    <!-- 社交分享卡片。og:image 必须在 public/ 而不在 /static/（后者未签名一律 403，
+         爬虫取不到图）。canonical / og:url 不写在这里 —— CSR 单页应用静态写死会把整站
+         规范指向首页，改由 components/SeoHead.tsx 按路由动态维护（详细理由见该文件头）。
+         换域名时：这里的 og:image / twitter:image 与 SeoHead 的 SITE_ORIGIN 要一起改。 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AI 动漫短剧创作平台" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="AI 动漫短剧创作平台" />
+    <meta property="og:description" content="文生图、文生视频、短剧与漫画工作室，内置 CC0 人像 / 造型 / 服装 / 姿势素材库。" />
+    <meta property="og:image" content="https://anime.leesystem.xyz/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="漫画工作室：分镜稿中透出的角色立绘" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AI 动漫短剧创作平台" />
+    <meta name="twitter:description" content="文生图、文生视频、短剧与漫画工作室，内置 CC0 人像 / 造型 / 服装 / 姿势素材库。" />
+    <meta name="twitter:image" content="https://anime.leesystem.xyz/og-image.jpg" />
+
+    <!-- JSON-LD 只写可核实的事实。刻意不写 aggregateRating（站内无评分系统，写了即虚假
+         结构化数据，属 Google 人工处罚范围）与 offers.price（定价可被管理员随时改，
+         硬编码必然与真实脱节）。 -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "AI 动漫短剧创作平台",
+        "url": "https://anime.leesystem.xyz/",
+        "description": "面向动漫/短剧创作的 AI 生成平台：文生图、文生视频、短剧剧本智能生成、漫画工作室与 CC0 姿势素材库。",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web",
+        "browserRequirements": "需要支持 JavaScript",
+        "inLanguage": "zh-CN",
+        "isAccessibleForFree": true
+      }
+    </script>
     <script>
       (function() {
         var t = localStorage.getItem('frontend-theme');
