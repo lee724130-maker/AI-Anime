@@ -2,6 +2,61 @@
 
 ## 明日开工入口（2026-12-03）
 
+### 🔴 常设规则（用户 2026-12-02 提出，以后每天都要遵守）
+
+> 用户原话：「从明天开始要记住一个功能，启动 5173 端口时要顺带启动 5174 端口，
+> 要将管理员端口也启动。」
+
+**以后每次拉起本地开发栈，`frontend :5173` 与 `admin :5174` 必须一起启动，
+不能只起前台。** 凡是我做 UI 验证、跑探针、截图、手测流程，都要默认两端都在跑。
+
+```
+后台应用位置 = D:\AI-Anime\admin\        （仓库内的第二个 Vite 应用，不是 frontend 的一部分）
+端口         = 5174，基路径 /admin/  → 入口 http://localhost:5174/admin/
+登录页       = /admin/login（超级管理员有 2FA，密码只在 backend/.env 的 TEST_ADMIN_PASSWORD，不写文档）
+vite 配置    = admin/vite.config.ts:24 已写死 port: 5174，proxy /api 与 /static → localhost:3000
+启动命令     = cd D:\AI-Anime\admin ; npm.cmd run dev      （和 frontend 一样，用 npm.cmd 不是 npm）
+```
+
+**⚠️ 明天第一次启动前要装依赖**（我刚实测）：
+
+```
+D:\AI-Anime\admin\node_modules  存在 = False
+```
+
+所以第一步是：
+
+```powershell
+& npm.cmd install --prefix D:\AI-Anime\admin
+# 或 cd 进去再装（PowerShell 的 --prefix 有时不可靠，稳妥做法）：
+#   Set-Location D:\AI-Anime\admin; & npm.cmd install
+```
+
+装完后完整三端启动顺序：
+
+```powershell
+# 1) 后端（入口是嵌套树！先确认 Test-Path D:\AI-Anime\backend\dist\src\main.js）
+cd D:\AI-Anime\backend; Start-Process -FilePath "C:\Users\Administrator\.qwenwork\bin\node\node.exe" -ArgumentList "dist\src\main.js" -WindowStyle Hidden
+# 2) 前台 5173
+cd D:\AI-Anime\frontend; & npm.cmd run dev
+# 3) 后台 5174
+cd D:\AI-Anime\admin;    & npm.cmd run dev
+```
+
+验证三端都在（**必须用 `localhost`，vite 只监听 IPv6 `::1`，写 `127.0.0.1` 会得到
+ECONNREFUSED 的假象**，这条坑已记过多次）：
+
+```powershell
+foreach($u in @('http://localhost:3000/api/user/profile','http://localhost:5173/','http://localhost:5174/admin/')){
+  try { $r=Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 10; "  $u = $([int]$r.StatusCode)" }
+  catch { "  $u = $([int]$_.Exception.Response.StatusCode)" }   # 3000 预期 401
+}
+```
+
+另一个已知坑（本文件历史章节记过）：**日志文件被上一个进程占用**时，重定向 `>` 会
+`FileOpenFailure` 直接退出，看起来像"启动失败"，其实**老进程还活着**。所以启动前先查端口
+占用（`Get-NetTCPConnection -LocalPort 5174 -State Listen`），别急着重启。
+
 **状态快照**（全部实测，非推断）：
 
 ```
@@ -48,9 +103,44 @@ ssh -i ~/.ssh/id_ed25519_ai_anime root@47.121.137.131 \
 
 建议收件人就用发件那个邮箱本身 —— 跨服务商（QQ→Gmail/Outlook）最容易进垃圾箱。
 
-**注意**：`admin.service.ts:647` 的白名单不含 `notify_*`，且 `:669` 对未知 key 是
-**静默跳过不报错**；而本仓库前端**没有任何 admin 页面**（`pages/` 下无 Admin、
-无 `/admin` 路由、零处调用 `system/config`）。所以"在后台填配置"这条路暂时不存在。
+**注意（2026-12-02 白名单事实）**：`admin.service.ts:647` 的 `allowed` 共 17 项，
+**不含 `notify_alert_email` / `notify_alert_disk_pct`**，且 `:669` 对未知 key 是
+**静默跳过、不报错**（填了也不生效，还没有任何提示）。
+
+#### ⚠️ 更正我昨天写错的一句话
+
+我昨天写过「本仓库前端没有任何 admin 页面、后台配置这条路不存在」—— **这是错的**。
+我当时只搜了 `frontend/src` 就下了全局结论。实际：
+
+```
+D:\AI-Anime\admin\           ← 独立的第二个 Vite 应用，就在仓库里
+  vite.config.ts:24          port: 5174，proxy /api 与 /static → localhost:3000
+  package.json               scripts.dev = "vite"
+  src/pages/                 15 个页面：Dashboard UserManage Payments Server Database
+                             SystemConfig ApiKeyManage ModelManage PromptTemplate
+                             ShowcaseManage ActivityManage ReleaseManage Notifications
+                             AccessStats Login
+  src/pages/SystemConfig/index.tsx
+        :39  api.get('/api/admin/system/config')
+        :69  api.put('/api/admin/system/config', payload)
+        handleSave 把整个表单值原样转成 payload 提交
+```
+
+而且本文件的历史章节早就大量记载过 5174（`/admin/` 基路径、`/admin/login`、
+超管 2FA、`TEST_ADMIN_PASSWORD` 只存 `backend/.env` 不写文档）—— 是我没查。
+
+**所以配置邮箱有三条路，推荐第 3 条**：
+
+1. 你在宝塔 MySQL 手写 SQL（最快，地址不经过我）；
+2. 你把地址发我，我写 SQL（需授权生产库写入）；
+3. **（推荐）把两个 key 暴露到后台表单** —— 只需改 3 处、约 10 行：
+   - `backend/.../admin.service.ts:647` 的 `allowed` 加 `'notify_alert_email'`
+     与 `'notify_alert_disk_pct'`；
+   - `admin/src/pages/SystemConfig/index.tsx:40` 的 `setFieldsValue` 加两行；
+   - 同文件表单区加两个 `<Form.Item>`。
+   以后你随时在 `http://localhost:5174/admin/` 里改，不用再找我或碰数据库。
+   （这是**跨仓库 admin 应用**的改动，需你点头；且 admin 目前**有 2 个提交待上线**，
+   见本文件 1412 行附近。）
 
 ### 决策 2：验证 notify 邮件通路（配好邮箱后做，不需要测试邮件端点）
 
@@ -207,14 +297,20 @@ node D:\AI-Anime\tools\agnes-lanes-check.cjs
 node D:\AI-Anime\tools\probe-ui.cjs <route> <前缀> [dark|light]
 ```
 
-### 明天开工的第一条命令（确认状态没变）
+### 明天开工的第一条命令（确认状态没变 + 拉起三端）
 
 ```powershell
 $g="C:\Program Files\Git\cmd\git.exe"
 & $g -C D:\AI-Anime log --oneline -3
 & $g -C D:\AI-Anime status --short
-Test-Path D:\AI-Anime\backend\dist\src\main.js   # True = 嵌套树还在，本地可重启
+Test-Path D:\AI-Anime\backend\dist\src\main.js          # True = 嵌套树还在，本地可重启
+Test-Path D:\AI-Anime\admin\node_modules                # False = 先 npm install 再起 5174
+# 端口现状（5174 大概率没起，这是今天实测的状态）
+foreach($pt in 3000,5173,5174){ "  $pt = " + [bool](Get-NetTCPConnection -LocalPort $pt -State Listen -ErrorAction SilentlyContinue) }
 ```
+
+然后按上面「🔴 常设规则」那一节的顺序把 **backend + 5173 + 5174 三端一起拉起来**，
+再开始今天活。
 
 ---
 
