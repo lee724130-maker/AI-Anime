@@ -1,5 +1,94 @@
 # 修复日志
 
+## 2026-12-02 批次L 续：SEO meta 标签 + 真 favicon.ico（第2、3项）
+
+接批次L 第1项（`/open-gallery` 公开）之后，继续做用户批准的 4 项里的第 2、3 项。
+
+### 第2项：og: / twitter: / JSON-LD / canonical
+
+**最关键的一个设计判断：canonical 绝不能在 `index.html` 里静态写死。**
+
+本项目是纯 CSR 单页应用，全站只有一份 `index.html`。如果按常规做法在 HTML 里写
+`<link rel="canonical" href="https://anime.leesystem.xyz/">`，那么 `/drama`、`/viral`、
+`/open-gallery` 等**每一个 URL 都会告诉 Google"我的规范地址是首页"** —— 等于主动把整站
+压成一页，比不加 canonical 更糟。
+
+所以新增 `components/SeoHead.tsx`：按路由动态维护 canonical / og:url / og:title /
+og:description / description，并且对**非公开路由主动移除** canonical 与 og:url ——
+那些路由会被客户端重定向到 `/login`，给它们 self-canonical 等于给一堆登录页壳子发合法身份。
+
+公开路由白名单（依据 12-01 的无 token 实测，不是猜的）：`/`、`/open-gallery`、`/register`。
+`/login` 刻意排除（对搜索无价值）。
+
+**og:image 的一个硬约束**：不能放 `/static/`。该前缀已改 HMAC 签名访问，未签名一律 403，
+社交平台抓图器和 Googlebot 都取不到。所以放 `frontend/public/og-image.jpg`（构建后进 dist 根，
+公开可取，实测 200 / `image/jpeg` / 188,911 字节）。
+
+素材取自昨天生成的漫画工作室海报 `promo_cover_rel6.png`（1280×720），用 ffmpeg
+`scale=1200:630:force_original_aspect_ratio=increase,crop=1200:630` + lanczos 居中裁切，
+**184 KB**。送视觉评审复核：主体（中心青光少女 + 周围 8 个分镜格）完整未被截断、
+无文字水印、小尺寸仍可辨识 → 判定可直接用作分享卡片。
+
+**JSON-LD 刻意不写的字段**（写了就是风险，不是优化）：
+- `aggregateRating` / `review` —— 站内没有评分系统，属虚假结构化数据，在 Google 人工处罚范围内
+- `offers.price` / `priceRange` —— 定价存在 `system_configs.credit_plans`，管理员可随时改，
+  硬编码进 HTML 必然与真实价格脱节
+- `softwareVersion` —— 无稳定版本号
+
+**顺带纠正我自己造成的一次膨胀**：第一版我在 `index.html` 写了大段维护注释，而 HTML 注释会
+原样发到线上 —— `dist/index.html` 从 1638 → **5316 字节**，其中约 2.2 KB 是注释。对一个以
+SEO 为目标的改动这是反向优化。已把详细理由留在 `SeoHead.tsx`（源码里），HTML 只留一行指针，
+瘦到 **4104 字节**。
+
+验证（`meta-check.cjs`，**42 项全过 / 0 问题**）：6 个路由 × 逐项断言
+- `/` → canonical 精确 = `https://anime.leesystem.xyz/`，og:url 一致
+- `/open-gallery` → canonical = `.../open-gallery`，og:title 含"开源图片 · CC0…"
+- `/register` → canonical = `.../register`
+- `/drama`、`/generate`、`/dashboard` → **canonical = null 且 og:url = null**（关键负面断言）
+- 全部路由：JSON-LD 可解析且 `@type=WebApplication`、**不含 aggregateRating/offers**、
+  og:image 存在且不含 `/static/`、`twitter:card=summary_large_image`、JS 错误 0
+- `og-image.jpg` dev 站 200 / `image/jpeg` / 188,911 字节
+
+### 第3项：真 favicon.ico
+
+实测证据：Googlebot 12-01 与 12-02 都请求过 `/favicon.ico`，而站点没有这个文件，
+被 `try_files` 回退成 **200 + index.html** —— 状态码"成功"但内容完全不对。
+
+生成方式（零外部依赖、零计费）：用 Chrome 把现有 `public/favicon.svg`（48×46，带
+mask/filter/`color(display-p3)`，手工画不现实）在同源页面里以 `<img>` 渲染成 16/32/48
+三档、`omitBackground` 元素截图取透明 PNG，再按 ICO 规范打包（Vista+ 支持 PNG 载荷）。
+产物 **3953 字节**，脚本内置回读自检：`type=1`、条目数 3、每个条目的 PNG 魔数与偏移边界全对。
+
+`index.html` 里两个 link 都要，且**ico 排在 svg 前面**（老浏览器取 ico，支持 SVG 的取后者）。
+
+验证（`favicon-check.cjs`，**10 项全过**）：
+- head 里两个 `link[rel=icon]` 都在，顺序正确
+- `/favicon.ico` → 200 / `image/x-icon` / 3953 字节 / 首 4 字节 `00 00 01 00`（合法 ICO 头），
+  **不是 index.html 回退**
+- `dist` 里 5 个静态文件（favicon.ico / favicon.svg / og-image.jpg / sitemap.xml / robots.txt）
+  与 `public/` 源文件 **SHA256 逐字节一致**
+
+### 一个必须更正的数字：我差点把工具的假读数写进结论
+
+`favicon-check` 里我打印 `robots.txt bytes=2904`，但磁盘和 curl 都是 **1774**。查清了：
+vite dev 把 `text/plain` **不带 charset** 发出，Chromium 按 windows-1252 解码，Playwright
+再编码回 UTF-8 → 非 ASCII 字节翻倍（1774 + 1130 = 2904），证据是头部出现
+`robots.txt Â· 2026`（`·` 被 mojibake）且 `content-length: 1774` 而 `body()` 给 2904。
+
+所以：**2904 是我的测量工具产物，不是文件大小，已撤回。** 该脚本"是真文件不是回退"的结论
+仍然成立（判据是头部内容与状态码，不依赖字节数）。
+
+顺带得到一个有用的判断：`sitemap.xml` 因为自带 `<?xml encoding="UTF-8"?>` 内部声明，
+不受这类无 charset 问题影响；`robots.txt` 即使被按 latin-1 解码，中文也只落在 `#` 注释行内，
+不影响指令解析 —— 都不构成生产缺陷。
+
+### 本批未做（留给用户决定）
+
+- `lang="zh-CN"` 与海外定位不一致（`og:locale` 我保持 `zh_CN` 与之自洽，没单方面改信号）
+- 其余 12 处 `onClick + navigate` 改成可抓取的 `<a>`（会动首页观感）
+- `AppShell` 的 antd v6 `Drawer width` 弃用告警（一行 `size={260}`，全站 15 页）
+- 第4项 www 301：需要用户先加 DNS 记录，我这边再改 nginx 片段
+
 ## 2026-12-02 批次L：`/open-gallery` 对匿名开放（SEO 着陆页）
 
 目标用户确认在海外，而实测 Google 只知道本站 **1 个 HTML 页面**（今天全部 Google 请求路径统计：
