@@ -91,6 +91,14 @@
   gap: 10px;
   cursor: pointer;
 }
+/* 批次M：品牌从 <div onClick> 换成真实 <a href>（Googlebot 才跟得动回首页的链接）。
+   <a> 的 UA 默认是 -webkit-link 颜色 + 下划线，必须显式抹平才能保持改造前外观。 */
+a.lp-topbar__brand { color: inherit; text-decoration: none; }
+/* 批次M：登录/免费注册改用 antd Button 的 href（渲染成 <a class="ant-btn">）。
+   <button> 的 UA line-height 是 normal，而 <a> 会继承 :root 的 1.6（实测 14px 下变成 22.4px）。
+   按钮高度由 antd 固定 + flex 居中，这个差值不会移动文字，但为了让回归探针的属性 diff
+   真正归零、不给以后留"看着没事其实变了"的口子，这里显式钉回 normal。 */
+.lp-topbar a.ant-btn { line-height: normal; }
 .lp-topbar__logo { font-size: 22px; color: var(--primary); }
 .lp-topbar__name { font-size: 18px; color: var(--text); letter-spacing: -.5px; }
 .lp-topbar__theme { font-size: 18px; color: var(--text-muted); }

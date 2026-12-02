@@ -146,10 +146,13 @@ export default function Landing() {
 
       {/* Topbar */}
       <div className="lp-topbar">
-        <div className="lp-topbar__brand" onClick={() => navigate('/')}>
+        {/* 批次M：原来是 <div onClick={() => navigate('/')}>，Googlebot 跟不了 onClick，
+            换成真实 <Link> 让首页有站内回链。<a> 的 UA 默认色与下划线必须抹平，
+            见 landing.css 里的 a.lp-topbar__brand。 */}
+        <Link to="/" className="lp-topbar__brand">
           <VideoCameraOutlined className="lp-topbar__logo" />
           <Text strong className="lp-topbar__name">AI Anime</Text>
-        </div>
+        </Link>
         <div className="topbar-right lp-topbar__right">
           {/* 真实 <a href>：Googlebot 只能顺着 href 走，onClick + navigate 的 div/Button 它跟不了。
               这条链接给新公开的 /open-gallery 一个站内入口，不再只靠 sitemap 被发现。
@@ -191,10 +194,13 @@ export default function Landing() {
             </>
           ) : (
             <>
-              <Button type="text" onClick={() => navigate('/login')}>
+              {/* 批次M：antd Button 传 href 会渲染成 <a class="ant-btn">，class 与字体栈
+                  都由 antd 自己控制，所以视觉与改造前一致，同时 Googlebot 能读到 href。
+                  onClick 里 preventDefault 再 navigate，保住 SPA 跳转不整页刷新。 */}
+              <Button type="text" href="/login" onClick={(e) => { e.preventDefault(); navigate('/login'); }}>
                 登录
               </Button>
-              <Button type="primary" className="lp-topbar__signup" onClick={() => navigate('/register')}>
+              <Button type="primary" className="lp-topbar__signup" href="/register" onClick={(e) => { e.preventDefault(); navigate('/register'); }}>
                 免费注册
               </Button>
             </>
