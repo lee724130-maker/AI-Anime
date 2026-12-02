@@ -56,3 +56,6 @@ deploy/
 
 # 前端质感探针的截图产物（tools/probe-generate-ui.cjs 输出，不入库）
 tools/.probe/
+
+# 探针的基线/比对 JSON 产物（tools/landing-link-probe.cjs 等输出，属于一次性测量数据）
+.probe-out/
