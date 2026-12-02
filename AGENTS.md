@@ -1,5 +1,116 @@
 # 修复日志
 
+## 2026-12-02 批次L：`/open-gallery` 对匿名开放（SEO 着陆页）
+
+目标用户确认在海外，而实测 Google 只知道本站 **1 个 HTML 页面**（今天全部 Google 请求路径统计：
+`/` ×11、assets、验证文件、`/robots.txt`、`/favicon.ico` —— 没有任何功能页被爬到过）。
+原因不是 robots 阻挡，而是 `App.tsx:66` 的 `ProtectedRoute`：
+
+```tsx
+if (!token) return <Navigate to="/login" replace />;   // Shelled 包裹了 24 个路由
+```
+
+于是把 CC0 开源图鉴（人像/造型/服装/姿势素材）改成匿名可浏览 —— 这是唯一能改变
+"只有 1 个可索引页"的动作，且素材是第三方 CC0 参考库，不涉及任何用户隐私。
+
+### 先更正我自己说错两次的判断
+
+我 12-01 和 12-02 都提醒过"开放该页时必须同步删掉 robots.txt 里的 `Disallow: /open-gallery`"。
+**那是错的：robots.txt 里从来没有这一行。** 实测全文 36 行、20 条指令，`/open-gallery` 不在 Disallow 清单内。
+该页对搜索引擎不可用的原因**只在应用层的客户端重定向**。已把 robots.txt 里那段会误导后人的注释改对。
+
+### 勘察结论（都是实测，不是读代码猜）
+
+| 事项 | 实测结果 | 影响 |
+|---|---|---|
+| `JwtAuthGuard` 是否支持 `@Public()` | `jwt-auth.guard.ts:13` 用 `reflector.getAllAndOverride(IS_PUBLIC_KEY, [handler, class])` → 第 17-19 行直接 `return true` | 机制现成，不用自造 |
+| `getOpenCatalog()` 是否依赖用户 | 完全不读 `req.user`，只拉第三方 CC0 目录 + 1 小时缓存 | 公开不泄露任何用户数据 |
+| 图鉴图片走哪 | `OPEN_GALLERY_BASE = https://hruiccc.github.io/RuiC-PoseAtlas`，**全部外链** | 不经过 `/static/`，与 HMAC 签名策略无关 |
+| `AppShell` 匿名会怎样 | **不崩**（全程可选链），但侧栏渲染出「空用户名 + ⚡ 0 + 退出账号（）」，且 9 个导航项里 8 个要求登录 | 不能直接复用，必须另做壳 |
+| `UserLayout` 匿名会怎样 | 无任何用户态依赖（唯一命中是标签映射里的字符串 `'user'`） | 可安全保留在外层 |
+
+### 改了什么（后端 1 处 + 前端 6 处 + SEO 文件 2 处）
+
+**刻意不动 `AppShell`** —— 它被 15 个已验证页面共用。改为在路由层按 token 选壳：
+
+```tsx
+function PublicOrShell({ children }) {
+  const token = useAuthStore((s) => s.token);
+  return token ? <Shelled>{children}</Shelled> : <PublicShell>{children}</PublicShell>;
+}
+```
+
+已登录用户的体验**一字不变**，匿名访客得到一套只含公开入口 + 注册 CTA 的壳。
+
+1. `comic-studio.controller.ts`：`@Get('open-gallery')` 加 `@Public()`，并写明导入接口仍须登录、
+   以及该路由必须排在 `@Get(':id')` 之前（否则被 `ParseIntPipe` 吃掉）
+2. 新增 `components/PublicShell/{index.tsx,public-shell.css}`（`.psh-` 作用域；复用全局 `.app-shell`
+   取得与站内一致的让位偏移；antd 覆盖一律写成 `.psh-xxx .ant-yyy`）
+3. `App.tsx`：路由 `Shelled` → `PublicOrShell`
+4. `OpenGallery/index.tsx`：三个原本默认"已登录"的入口按登录态分流
+   （返回按钮 → 匿名去 `/`；「去角色设定本」→ 匿名变「注册后即可导入」；
+   导入接口 → 匿名先提示再送 `/register`，而不是吃一个 401）
+5. `Landing/index.tsx` + `landing.css`：新增**真实 `<a href="/open-gallery">`** 链接
+6. `sitemap.xml` 加入该页；`robots.txt` 更正注释
+
+### 顺带修掉一个系统性 SEO 缺陷（部分）
+
+Landing 的 13 处导航**全是 `onClick={() => navigate(...)}`，源码里一个 `href=` 都没有**。
+`div`/`button` 上的 onClick 对 Googlebot 不可跟随 —— 等于站内权重传不出去，
+新页面只能靠 sitemap 被发现。本次加了第一个真链接：
+
+- 改动前：首页可抓取 `<a href>` = **0 个**（源码 grep 无 `href=`）
+- 改动后：**1 个**（DOM 实测，两主题都真实可见，颜色随主题 `rgb(163,177,197)` / `rgb(79,87,101)`）
+
+其余 12 处要不要一起改成 `<a>`/`<Link>` 是个独立决定（会动首页观感），没在本批偷偷扩大范围。
+
+### 验证（全部实测）
+
+- 前端 `npm run build` **EXIT=0**；后端 `npx tsc` **EXIT=0**
+- **安全边界 11/11**（全程匿名、不带任何 token）：
+  - `GET /api/comic-studio/open-gallery` → **200**（新公开）
+  - 同控制器 5 个接口（列表 / 角色 / `:id` / `preflight` / **`POST open-gallery/import`**）→ **全部 401**
+  - 其它模块 `/api/user/profile`、`/api/drama/board`、`/api/generate/tasks` → **401**
+  - 未签名 `/static/img_11_正面_….png` → **仍 403**（上一批安全修复没被破坏）
+  - 目录匿名返回 **3396 项**（人脸 1499 / 服装 1407 / 姿势 490），样本 thumb 是 github.io 外链、
+    不含 `/static/` → 证实不受签名策略影响
+- **匿名浏览器走查 22 项全过**（暗/浅各 11）：停在 `/open-gallery` 没被弹走、
+  `data-theme` 与要求一致、用 `.psh-sidebar` 而非 `.app-sidebar`、**渲染 48 张真实素材卡**、
+  **外链缩略图真实加载 48/48**、裂图残留 0、看到登录/注册 CTA、侧栏不含"工作台/充值"、
+  无横向溢出（1600 vs 1600）、JS 错误 0
+- **已登录回归 4 项全过**：仍是原 `AppShell`、侧栏含「工作台」等站内入口、导入按钮仍在
+- **probe-ui 18/18 全绿**（9 路由 × 暗浅，`root=true / antCards=0 / broken=0 / pageErrors=0`）
+- 本批**零生成接口调用、零积分消耗、无数据库写入**
+
+### 过程中我自己的失误（都已纠正）
+
+1. 把 `mysqld.exe`（服务端）当 `mysql.exe`（客户端）执行 → 打出假的 `Failed to set datadir` ERROR。
+   数据库无恙，是我命令写错。
+2. 内联 ssh 命令又用 `$(...)` 被 PowerShell 吃掉括号 —— `docs/deploy.md` 教训 #1，今天第四次。
+   改回"写 .sh → scp → 执行"才对。
+3. `pm2 describe` 输出带制表符方框，我的 `awk '{print $NF}'` 取到方框而非日志路径 →
+   三项检查静默空跑。已改为硬编码 `/root/.pm2/logs/ai-anime-backend-out.log`。
+4. 我一开始判定"vite 挂了"（`127.0.0.1:5173` 拒连）—— 实测 vite 监听在 **`::1`**，
+   Node 17+ 把 localhost 解析成 IPv6 回环，所以必须用 `http://localhost:5173`。是我的探测地址错。
+5. 已登录场景第一次报"JS 错误 0 个"是**假结论** —— 那个场景我只挂了 `pageerror` 没挂 `console`。
+   统一口径后才看到 antd Drawer 告警，从而证明它是既有问题而非我引入的。
+6. 验证脚本里写了一个多余括号导致 SyntaxError（不是文件损坏），已修。
+
+### 两个新发现（未修，需你定）
+
+1. 🔴 **`AppShell` 用了 antd v6 已废弃的 `Drawer width={260}`** → 全站 15 个已登录页面每次加载
+   都打一条 console error：`Warning: [antd: Drawer] width is deprecated. Please use size instead.`
+   v6 的 `size` 类型是 `'default'|'large'|number|string`，所以 `size={260}` 是等价替代。
+   **一行改动、零视觉影响**，但它是共用组件，我没擅自改。我在 PublicShell 里已用新写法（实测 0 告警）。
+2. 🟡 **`ProtectedRoute` 只校验 token，不校验 user** → 当 token 存在但 `user` 不在 localStorage
+   （例如 `refreshUser()` 静默失败）时，AppShell 会渲染出「空用户名 + ⚡ 0 + 退出账号（）」的半残页脚。
+   和我这次给匿名做 PublicShell 是同一类问题的另一面。
+
+### 生产侧待办（本批只在本地，未部署）
+
+sitemap / robots / PublicShell / 后端 @Public 都要随下次上线走。上线后需要：
+GSC 里重新提交 sitemap，并确认 `/open-gallery` 出现在 Discovered pages。
+
 ## 2026-12-01 补二：GSC「Sitemap could not be read」排查 + nginx SEO 加固
 
 用户报告：浏览器能正常渲染 `https://anime.leesystem.xyz/sitemap.xml`，但 Google Search Console 报

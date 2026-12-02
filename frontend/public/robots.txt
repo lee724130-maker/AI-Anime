@@ -10,8 +10,13 @@ Allow: /
 
 # 需要登录才能访问的功能页：实测这些路径都会 302 到 /login，
 # 禁止抓取只是省抓取预算，不影响任何公开内容。
-# ⚠️ 如果以后把 /open-gallery（作品展示）等页面改成公开可访问，
-#    必须同步删掉下面这一行，否则 Google 会被挡住、永远收录不到。
+#
+# 更正（2026-12-02）：下面【没有】/open-gallery 这一行 —— 它从未被 robots 阻挡过。
+# 该页此前对搜索引擎不可用，原因在应用层：App.tsx 的 ProtectedRoute 在匿名时
+# 把 /open-gallery 客户端重定向到 /login。12-02 批次L 已改为匿名可浏览。
+#
+# ⚠️ 维护提醒：以后若把某个登录功能页改成公开可浏览，必须同步把它从下面这份
+#    Disallow 清单里删掉，否则 robots 会继续挡住爬虫，而页面本身已经能访问了。
 Disallow: /dashboard
 Disallow: /tasks
 Disallow: /generate
