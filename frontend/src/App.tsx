@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Spin } from 'antd';
 import { ThemeProvider } from './theme/ThemeContext';
 import PageTitle from './components/PageTitle';
+import SeoHead from './components/SeoHead';
 import ErrorBoundary from './components/ErrorBoundary';
 import LandingPage from './pages/Landing';
 import LoginPage from './pages/Auth/LoginPage';
@@ -109,6 +110,9 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <PageTitle />
+        {/* canonical / og 按路由动态维护：CSR 单页应用绝不能靠静态 HTML 写 canonical，
+            否则整站每个 URL 都会把规范地址指向首页。理由详见 components/SeoHead.tsx 头注释 */}
+        <SeoHead />
         <ErrorBoundary>
           <Suspense fallback={<PageFallback />}>
             <Routes>
