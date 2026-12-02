@@ -1,5 +1,90 @@
 # 修复日志
 
+## 2026-12-02 批次N（notify 站内告警模块）—— 已完成未部署
+
+提交：`70a17d6` feat(notify) / `1fcdb40` test(tools)。**这是后端改动，部署需重启 pm2，
+尚未上线**；且要真正发出邮件，还需要在生产 `system_configs` 里配收件人（见下）。
+
+### 设计取舍
+
+放弃 Zapier 之后，正确解法是复用已有 SMTP 通道做站内告警。三条硬规矩不是设计偏好，
+是被历史故障教出来的：
+
+1. **`alert()` 绝不向调用方抛异常** —— 告警链路自己出错时，绝不能把软失败变成业务硬失败。
+2. **同 key 节流（默认 15 分钟）+ 抑制计数** —— 额度耗尽会在每次请求里复发，不限流就是邮件轰炸。
+3. **发送严格串行** —— 故障风暴时同时开几十条 SMTP 连接，只会让邮件服务把我们也拒了。
+
+收件人优先读 `system_configs.notify_alert_email`（改起来不用重新部署），退到
+`NOTIFY_ALERT_EMAIL`；SMTP 复用既有 `SMTP_HOST/PORT/USER/PASS`，**没有引入任何新配置项**。
+磁盘水位沿用 `CleanupService` 的 `@Timeout`/`@Interval` + `DistributedLockService.runExclusive`
+节奏，非 Linux 直接跳过（本地开发机没有 `df`）。
+
+### 挂的 4 类告警点（每个都对应真实踩过的坑）
+
+| key | 位置 | 为什么 |
+|---|---|---|
+| `llm-quota:<model>` | `ai-service.util.ts:207` | 额度耗尽时日志堆过 16 条 warn，用户侧只看到「生成失败」 |
+| `llm-all-providers-failed` | `ai-service.util.ts:2669` | `chatCompletion` 走完所有兜底返回 `''`，上层显示成误导性的「模型未返回有效 JSON」 |
+| `cleanup-abort` | `cleanup.service.ts:74` | 2026-11-30 一个 collation 不兼容让清理静默停摆数周 |
+| `pay-order-missing` / `pay-amount-mismatch` / `pay-notify-exception` | `payment.controller.ts` | 验签通过 = 钱是真实的，此时订单丢失或金额不符必须人工介入；节流设 **5 分钟**（比默认更急） |
+| `pay-verify-fail` | `payment.controller.ts:79` | 可能是扫描/重放流量，节流设 **60 分钟**，防告警自己变成轰炸 |
+
+### 验证：`tools/notify-di-test.cjs` 22/22
+
+**编译通过 ≠ DI 图能在运行时解析** —— 这次给三个不同模块的构造函数加了参数，
+最容易翻车的就是这里。所以先用 `@nestjs/testing` 把整个 `AppModule` 的容器 compile 一遍
+（缺 provider 会在这一步抛错），再做行为断言：
+
+```
+1  整个 AppModule 的依赖图可解析
+2  NotifyService / AIServiceUtil / CleanupService / PaymentController 均已实例化
+3a~3c 未配置收件人：不发信、不抛异常、只 warn 一次
+3d~3h 同 key 节流 + 抑制计数 + 重发正文带「已被抑制 1 次」
+3i~3j 主题前缀；不同 key 互不干扰
+3k~3m 查库抛错时 getRecipient 退回环境变量且不冒泡
+3n~3o SMTP 抛错不冒泡、串行队列不被卡死
+3p 并发三条告警，实测 maxConcurrency = 1      ← 严格串行的直接证据
+4  非 Linux 跳过 df 检查
+```
+
+不 listen 端口、不等 `@Timeout`/`@Interval` 触发，跑完即退，不与本地 :3000 冲突。
+
+**没做到的**：没有用真实 SMTP 发过一封信（生产凭据我不该取，也不该往任何真实地址发测试邮件）。
+所以「邮件真的能送达某个邮箱」这件事仍是未验证的，只有编排逻辑被证明。
+
+### ⚠️ 我在验证过程中制造并还原了一次破坏（必须留痕）
+
+为了验证，我在 `backend/` 跑了 `npm run build`（即 `nest build`）。结果：
+
+- `nest-cli.json` 有 **`deleteOutDir: true`**，它先把整个 `dist/` 删了；
+- `tsconfig.build.json` 有 **`rootDir: "./src"`**，所以产出的是**扁平树** `dist/main.js`；
+- 而**本地运行中的服务和生产 pm2 的入口都是嵌套树** `dist/src/main.js`
+  → 那次构建把 `dist/src/` **删掉了**。进程还在内存里跑（返回 401 正常），
+  但**一旦重启就会起不来**。
+
+我已从构建前的备份完整还原（`dist/src/main.js` 存在，文件数 878 与备份一致，
+服务仍正常响应 401）。后续验证改用独立 outDir 构建，不再碰 `dist/`。
+
+**这是一个仍然存在的活地雷**，与 11-30 那次「陈旧扁平树」是同一个根因的两种表现：
+`npm run build` 产出的东西**不是运行时要跑的东西**。建议拍板二选一：
+
+- (a) 去掉 `tsconfig.build.json` 的 `rootDir: "./src"`，让 `nest build` 直接产出
+  `dist/src/main.js`，与 `package.json` 的 `start:prod` 及生产 pm2 入口对齐
+  （注意 `start:prod` 现在写的是 `node dist/main.js`，也是错的）；
+- (b) 保持扁平产物，把 pm2 入口与 `start:prod` 都改成 `dist/main.js`。
+
+我倾向 (a)，因为生产已经是 `dist/src/main.js` 在跑，改产物比改线上入口风险小。
+**属构建配置改动，等你拍板，我没动。**
+
+### notify 上线还需要什么
+
+1. 部署授权（后端改动 → 需重启 pm2）；
+2. 生产库配收件人：
+   `INSERT INTO system_configs (config_key, config_value, description) VALUES ('notify_alert_email','你的邮箱','运维告警收件人') ON DUPLICATE KEY UPDATE config_value='你的邮箱';`
+   —— 这是生产 DB 写入，需要你给我邮箱地址并授权；
+3. 建议同时配 `notify_alert_disk_pct`（默认 85，磁盘使用率告警阈值）。
+
+
 ## 2026-12-02 部署上线：批次M + M2 + rel6 海报（用户授权）
 
 一次窗口做完三件事。**backend 零改动**（`git diff --name-only 9fbcc9b..HEAD -- backend/` = 0 文件），
