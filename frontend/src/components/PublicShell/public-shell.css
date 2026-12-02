@@ -1,0 +1,161 @@
+/* ============================================================================
+   公开页应用壳 PublicShell 的作用域样式  ·  2026-12-02 批次L
+   ----------------------------------------------------------------------------
+   为什么需要它：/open-gallery 对匿名开放后不能再复用 AppShell ——
+   AppShell 的 9 个导航项里 8 个要求登录，匿名访客点进去会被 ProtectedRoute
+   弹回 /login；而侧栏底部会渲染出「空用户名 + ⚡ 0 + 退出账号（）」
+   （AppShell 全程用可选链，所以不会崩，但看起来是坏的）。
+
+   本壳只放匿名也能去的页面 + 登录/注册 CTA，给搜索引擎一个正常的着陆页。
+
+   约定：
+   - 复用全局 .app-shell 取得与站内一致的内容区偏移（桌面让出侧栏宽度、
+     移动端让出顶栏高度），避免自己再写一套断点。
+   - 其余全部 .psh- 作用域类；antd 覆盖一律写成 .psh-xxx .ant-yyy，
+     绝不写裸 .ant-* 全局选择器。
+   ========================================================================== */
+
+/* ── 桌面左侧栏 ── */
+.psh-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-width);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.psh-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 4px 6px 14px;
+}
+
+.psh-brand__name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.3px;
+}
+
+.psh-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.psh-spacer {
+  flex: 1;
+  min-height: 20px;
+}
+
+.psh-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 已登录时底部仍显示账号信息（PublicShell 也可能被已登录用户短暂看到） */
+.psh-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.psh-user:hover {
+  background: var(--hover-bg);
+}
+
+.psh-user__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psh-user__credits {
+  font-size: 11px;
+  color: var(--warning);
+  font-weight: 500;
+}
+
+/* 匿名访客的注册/登录 CTA 行 */
+.psh-cta {
+  display: flex;
+  gap: 8px;
+}
+
+.psh-cta .ant-btn {
+  flex: 1;
+}
+
+/* ── 移动端顶栏 ── */
+.psh-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 52px;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.psh-topbar__left,
+.psh-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.psh-iconbtn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.psh-iconbtn:hover {
+  background: var(--hover-bg);
+}
+
+/* 抽屉里的注册按钮撑满 */
+.psh-drawer-cta .ant-btn {
+  width: 100%;
+}
+
+.psh-drawer-cta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}

@@ -6,6 +6,7 @@ import {
 } from 'antd';
 import { ArrowLeftOutlined, DownloadOutlined } from '@ant-design/icons';
 import api from '../../services/api';
+import { useAuthStore } from '../../stores/authStore';
 import './open-gallery.css';   // 本页质感改造样式（作用域 .gal-root，详见文件头注释）
 
 const { Title } = Typography;
@@ -36,6 +37,9 @@ const PAGE_SIZE = 48;
 
 export default function OpenGalleryPage() {
   const navigate = useNavigate();
+  // 2026-12-02 起本页对匿名开放：三个原本默认"已登录"的入口要按登录态分流，
+  // 否则匿名访客点"返回"会被 ProtectedRoute 弹到 /login，看起来像页面坏了。
+  const authed = useAuthStore((s) => !!s.token);
   const [loading, setLoading] = useState(false);
   const [faces, setFaces] = useState<GalleryItem[]>([]);
   const [costumes, setCostumes] = useState<GalleryItem[]>([]);
@@ -152,6 +156,12 @@ export default function OpenGalleryPage() {
 
   /** 导入原图到本地 /static/gallery/，并复制路径到剪贴板 */
   const importImage = async (item: GalleryItem) => {
+    // 导入接口仍然要求登录（会写用户资产），匿名访客先送去注册，而不是吃一个 401
+    if (!authed) {
+      message.info('导入需要登录，注册后即可把素材用作设定本参考图');
+      navigate('/register');
+      return;
+    }
     setBusyId(item.id);
     try {
       const { data } = await api.post('/api/comic-studio/open-gallery/import', { url: item.full, id: item.id, kind: item.kind, title: item.title });
@@ -173,20 +183,25 @@ export default function OpenGalleryPage() {
       {/* 顶栏：返回 + 标题 + 总数胶囊 | 去设定本 */}
       <div className="gal-topbar">
         <div className="gal-topbar__lead">
-          <Button shape="circle" icon={<ArrowLeftOutlined />} onClick={() => navigate('/dashboard')} />
+          <Button shape="circle" icon={<ArrowLeftOutlined />} onClick={() => navigate(authed ? '/dashboard' : '/')} />
           <div className="gal-topbar__titles">
             <Title level={4} className="gal-topbar__title">开源图片</Title>
             <span className="gal-topbar__sub">CC0 人像 / 造型 / 服装 / 姿势素材，导入后作设定本参考图</span>
           </div>
           <span className="gal-topbar__count">共 {faces.length + costumes.length + poses.length} 张素材</span>
         </div>
-        <Button onClick={() => {
-          // §18 边界修复：优先回到最近打开的项目（角色设定本所在页），没记录过才回项目列表
-          let lastId = '';
-          try { lastId = localStorage.getItem('comicStudioLastProjectId') || ''; } catch { /* ignore */ }
-          navigate(lastId && Number.isInteger(Number(lastId)) && Number(lastId) > 0
-            ? `/comic-studio/${lastId}` : '/comic-studio');
-        }}>去角色设定本</Button>
+        {authed ? (
+          <Button onClick={() => {
+            // §18 边界修复：优先回到最近打开的项目（角色设定本所在页），没记录过才回项目列表
+            let lastId = '';
+            try { lastId = localStorage.getItem('comicStudioLastProjectId') || ''; } catch { /* ignore */ }
+            navigate(lastId && Number.isInteger(Number(lastId)) && Number(lastId) > 0
+              ? `/comic-studio/${lastId}` : '/comic-studio');
+          }}>去角色设定本</Button>
+        ) : (
+          // 匿名访客没有设定本可去，给一个注册 CTA 而不是把他弹回登录页
+          <Button type="primary" onClick={() => navigate('/register')}>注册后即可导入</Button>
+        )}
       </div>
 
       {/* 使用说明：整块常驻 Alert → 默认折叠的规则条（文案一字不动） */}

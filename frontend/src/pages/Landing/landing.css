@@ -95,6 +95,9 @@
 .lp-topbar__name { font-size: 18px; color: var(--text); letter-spacing: -.5px; }
 .lp-topbar__theme { font-size: 18px; color: var(--text-muted); }
 .lp-topbar__right { display: flex; align-items: center; gap: 12px; }
+/* 开源图鉴入口：必须是真 <a href>（Link 渲染出来的），Googlebot 才跟得动 */
+.lp-topbar__navlink { font-size: 13px; color: var(--text-secondary); text-decoration: none; white-space: nowrap; }
+.lp-topbar__navlink:hover { color: var(--primary); }
 .lp-topbar__user {
   display: flex;
   align-items: center;

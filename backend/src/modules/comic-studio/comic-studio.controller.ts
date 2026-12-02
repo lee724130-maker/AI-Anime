@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Put, Delete, Body, Param, Req, ParseIntPipe, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { Public } from '../../common/decorators/public.decorator';
 import { ComicStudioService } from './comic-studio.service';
 
 @Controller('api/comic-studio')
@@ -18,7 +19,18 @@ export class ComicStudioController {
     return this.service.listCharacters(req.user.id);
   }
 
-  /** 开源图鉴目录（RuiC-PoseAtlas：人脸/造型/服装，CC0），服务端缓存 1 小时 */
+  /**
+   * 开源图鉴目录（RuiC-PoseAtlas：人脸/造型/服装，CC0），服务端缓存 1 小时。
+   *
+   * 2026-12-02 起对匿名开放（@Public），用于 SEO：让搜索引擎能收录这页素材图鉴。
+   * 公开是安全的，因为 getOpenCatalog() 完全不读 req.user、不含任何用户数据，
+   * 返回的只是第三方 CC0 目录（图片全部是 hruiccc.github.io 外链，不涉及 /static/ 签名）。
+   *
+   * ⚠️ 下面的 @Post('open-gallery/import') 仍然必须登录 —— 它会往本项目 /static/gallery/
+   *    写文件并占用用户资产，绝不能公开。
+   * ⚠️ 本路由必须保持在 @Get(':id') 之前，否则 'open-gallery' 会被 :id + ParseIntPipe 吃掉。
+   */
+  @Public()
   @Get('open-gallery')
   openGallery(@Req() req) {
     return this.service.getOpenCatalog();
