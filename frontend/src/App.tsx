@@ -9,6 +9,7 @@ import LoginPage from './pages/Auth/LoginPage';
 import RegisterPage from './pages/Auth/RegisterPage';
 import UserLayout from './components/UserLayout';
 import AppShell from './components/AppShell';
+import PublicShell from './components/PublicShell';
 import TestNoticeModal from './components/TestNoticeModal';
 import SessionExpiredModal from './components/SessionExpiredModal';
 import { useAuthStore } from './stores/authStore';
@@ -89,6 +90,14 @@ function Shelled({ children }: { children: React.ReactNode }) {
   return <ProtectedRoute><AppShell>{children}</AppShell></ProtectedRoute>;
 }
 
+// 公开页选壳（2026-12-02 批次L）：匿名访客用 PublicShell —— 侧栏只放公开入口 +
+// 登录/注册 CTA；已登录仍走原 Shelled，15 个站内页面的体验一字不变。
+// 不直接复用 AppShell 的原因见 components/PublicShell/public-shell.css 文件头。
+function PublicOrShell({ children }: { children: React.ReactNode }) {
+  const token = useAuthStore((s) => s.token);
+  return token ? <Shelled>{children}</Shelled> : <PublicShell>{children}</PublicShell>;
+}
+
 // admin 路由 + 侧边栏壳
 function ShelledAdmin({ children }: { children: React.ReactNode }) {
   return <AdminGuard><AppShell>{children}</AppShell></AdminGuard>;
@@ -133,7 +142,8 @@ export default function App() {
               <Route path="/comic-studio" element={<Shelled><UserLayout><ComicStudioPage /></UserLayout></Shelled>} />
               {/* 项目页独立路径：刷新 / 分享链接都能直接回到该项目，不再回到新建页 */}
               <Route path="/comic-studio/:id" element={<Shelled><UserLayout><ComicStudioPage /></UserLayout></Shelled>} />
-              <Route path="/open-gallery" element={<Shelled><UserLayout><OpenGalleryPage /></UserLayout></Shelled>} />
+              {/* 开源图鉴：2026-12-02 起对匿名开放（SEO 着陆页），故用 PublicOrShell 而非 Shelled */}
+              <Route path="/open-gallery" element={<PublicOrShell><UserLayout><OpenGalleryPage /></UserLayout></PublicOrShell>} />
               <Route path="/order" element={<Shelled><OrderPage /></Shelled>} />
               <Route path="/viral" element={<Shelled><UserLayout><ViralIndex /></UserLayout></Shelled>} />
               <Route path="/viral/create" element={<Shelled><UserLayout><ViralCreateTemplate /></UserLayout></Shelled>} />

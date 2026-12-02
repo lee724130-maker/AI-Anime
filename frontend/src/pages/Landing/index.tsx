@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Modal, Button, Typography, Avatar, message } from 'antd';
 import {
   VideoCameraOutlined, WalletOutlined, MoonOutlined, SunOutlined,
@@ -151,6 +151,10 @@ export default function Landing() {
           <Text strong className="lp-topbar__name">AI Anime</Text>
         </div>
         <div className="topbar-right lp-topbar__right">
+          {/* 真实 <a href>：Googlebot 只能顺着 href 走，onClick + navigate 的 div/Button 它跟不了。
+              这条链接给新公开的 /open-gallery 一个站内入口，不再只靠 sitemap 被发现。
+              两种登录态都显示，保证爬虫一定看得到。 */}
+          <Link to="/open-gallery" className="lp-topbar__navlink">开源图鉴</Link>
           <Button
             type="text"
             icon={isDark ? <SunOutlined /> : <MoonOutlined />}
