@@ -176,7 +176,13 @@ async function open(b, theme) {
   });
   ok('A12b 普通 Modal 暗色容器底色 = rgb(30,41,59)（跟随主题，勿改坏）', normalBg === 'rgb(30, 41, 59)', 'bg=' + normalBg);
 
-  // ---- 静态 Modal.confirm 是否跟随暗色主题（已知告警，这里量实际底色）----
+  // ---- 静态 Modal.confirm 的暗色主题（批次M2 已修，这里做回归门禁）----
+  // 根因：antd v6 把 Modal 内容容器从 .ant-modal-content 改名 .ant-modal-container，
+  // index.css 那条 [data-theme=dark] .ant-modal-content 因此是死规则；而静态
+  // Modal.confirm 不吃 ConfigProvider 令牌（antd 自己会 warn），于是暗色下渲染成
+  // 「深色标题栏 + 白底正文」。修法见 index.css:83 起。
+  // 关键教训：只把容器改暗会把原本「黑字白底（对比 21）」变成「黑字黑底（对比 1.4）」，
+  // 所以必须连 confirm-title / confirm-content 的文字色一起补，这两条不是可选项。
   const del = await pg.$('.ant-modal button:has-text("删除")');
   ok('A12 详情弹窗里有删除按钮', !!del);
   if (del) {
@@ -186,24 +192,20 @@ async function open(b, theme) {
     const cbg = await pg.evaluate(() => {
       const c = document.querySelector('.ant-modal-confirm');
       if (!c) return { err: 'no .ant-modal-confirm' };
-      // antd v6 的 confirm 结构里 .ant-modal-content 未必是 .ant-modal-confirm 的后代，
-      // 逐层找有实际底色的那个，而不是赌一个固定选择器
-      const cand = [
-        c.querySelector('.ant-modal-container'),   // antd v6 的内容容器（v5 叫 .ant-modal-content）
-        c.querySelector('.ant-modal-content'),
-        c.closest('.ant-modal-content'),
-        c.closest('.ant-modal'),
-        c,
-      ].filter(Boolean);
-      const pick = cand.map(e => ({ cls: (e.className || '').toString().slice(0, 60), bg: getComputedStyle(e).backgroundColor }));
-      return { pick, theme: document.documentElement.getAttribute('data-theme') };
+      const g = (sel) => { const e = c.querySelector(sel); return e ? getComputedStyle(e) : null; };
+      const cont = g('.ant-modal-container');
+      const title = g('.ant-modal-confirm-title');
+      const content = g('.ant-modal-confirm-content');
+      return {
+        containerBg: cont ? cont.backgroundColor : null,
+        titleColor: title ? title.color : null,
+        contentColor: content ? content.color : null,
+        theme: document.documentElement.getAttribute('data-theme'),
+      };
     });
-    const bgs = (cbg.pick || []).map(x => x.bg);
-    // 注意：这里不断言"不是白底"。实测静态 Modal.confirm 的容器在暗色下就是白底
-    // （index.css:83 打的是 antd v5 的 .ant-modal-content，v6 已改名 .ant-modal-container，
-    //  规则失效；而 .ant-modal-header 那条仍生效，于是深色标题栏 + 白底正文）。
-    // 这是已上报的待拍板缺陷，本断言只保证"量到了容器底色"，把数值留在 detail 里。
-    ok('A13 静态 confirm 容器底色已量取（当前白底=已知缺陷）', bgs.length > 0, JSON.stringify(cbg));
+    ok('A13 暗色静态 confirm 容器底色 = rgb(30,41,59)（不再是白底）', cbg.containerBg === 'rgb(30, 41, 59)', JSON.stringify(cbg));
+    ok('A13b 暗色静态 confirm 标题文字已提亮（否则黑字黑底不可读）', cbg.titleColor === 'rgb(241, 245, 249)', 'color=' + cbg.titleColor);
+    ok('A13c 暗色静态 confirm 说明文字已提亮', cbg.contentColor === 'rgb(163, 177, 197)', 'color=' + cbg.contentColor);
     const yes = await pg.$('.ant-modal-confirm .ant-btn-dangerous');
     ok('A14 确认框有删除按钮', !!yes);
     if (yes) {

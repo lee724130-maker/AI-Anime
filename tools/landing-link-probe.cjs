@@ -50,6 +50,10 @@ const PROPS = [
   'flexGrow', 'flexShrink', 'flexBasis', 'opacity', 'visibility', 'overflow',
   'height', 'width',
 ];
+// <button> 的 UA 样式自带文字垂直居中，<a> 没有；要复刻必须 display:flex + 居中，
+// 所以 display / alignItems / justifyContent 三项必然变化。真正的判据是**包围盒与
+// 字体/颜色/内边距/边框完全一致**，这三项单独统计为"预期差异"，不计入回归。
+const ALLOWED_DIFF = new Set(['display', 'alignItems', 'justifyContent']);
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile', width: 390, height: 844 },
@@ -82,7 +86,7 @@ async function snap(pg, theme) {
   if (mode === 'diff') {
     const a = JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'landing-baseline.json'), 'utf8'));
     const b = JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'landing-after.json'), 'utf8'));
-    let bad = 0;
+    let bad = 0, allowed = 0;
     const newLinks = [];
     for (const v of Object.keys(b)) {
       for (const t of Object.keys(b[v])) {
@@ -95,6 +99,7 @@ async function snap(pg, theme) {
           if (!x || !y) { console.log(`!! ${v}/${t} ${sel} 存在性变了 ${x ? '有' : '无'} -> ${y ? '有' : '无'}`); bad++; continue; }
           for (const p of Object.keys(y)) {
             if (p === 'tag') continue;                       // tag 是我们故意改的
+            if (ALLOWED_DIFF.has(p)) { allowed++; continue; } // flex 复刻 button 居中，必然变
             if (JSON.stringify(x[p]) !== JSON.stringify(y[p])) {
               console.log(`!! ${v}/${t} ${sel} .${p}: ${JSON.stringify(x[p])} -> ${JSON.stringify(y[p])}`);
               bad++;
@@ -107,7 +112,8 @@ async function snap(pg, theme) {
     }
     console.log('\n新增可抓取链接：');
     (newLinks.length ? [...new Set(newLinks)] : ['  (无)']).forEach(s => console.log('  ' + s));
-    console.log(`\n视觉属性差异 = ${bad}`);
+    console.log(`\n预期差异（display/alignItems/justifyContent，<a> 用 flex 复刻 button 居中必然变）= ${allowed}`);
+    console.log(`视觉属性回归（含包围盒 box）= ${bad}`);
     process.exit(bad ? 1 : 0);
   }
 
