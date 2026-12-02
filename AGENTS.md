@@ -1,5 +1,89 @@
 # 修复日志
 
+## 2026-12-02 收尾核查：撤回一个误报 + 把构建方案验证到位
+
+### 一、撤回：`/open-gallery` 那处"溢出"不是缺陷，是我的判据太糙
+
+批次M 的按钮快照报 `/open-gallery` 有 1 处基线溢出，元素是 `.ant-tabs-nav-more`
+（antd Tabs 的"更多"下拉箭头）。我当时判断"是真破版"，并据此开了工。
+**实测渲染几何后证明我错了**：
+
+```
+nav    top 164.2  bottom 204.6  h 40.4  cy 184.4
+more   top 164.2  bottom 204.6  h 40.4  cy 184.4   ← 与标签栏完全对齐
+tab    同上
+icon   cy 184.9                                     ← 与标签中心差 0.5px
+图标底边距容器底 13.1px（没压线）；overflow: visible（不裁切）
+```
+
+`scrollHeight(38) > clientHeight(33)` 只在**元素被过渡渲染/未稳定时**出现，稳定后
+`getBoundingClientRect().height` 是 40.4，与标签栏一致，图标居中误差 0.5px。
+**没有任何肉眼可见的问题，所以我没有改任何代码。**
+
+教训写在这里：**溢出判据不能只看 `scrollHeight > clientHeight`** —— 在
+`overflow: visible` 且内容仍居中的情况下它会误报。将来若要保留这个检查，必须
+同时比较"元素中心与容器中心的偏差"和"是否真的裁切"。
+
+（顺带一个真实发现：`.ant-tabs-nav-more` 的 `font-size` 是 **13.3333px**，即
+`<button>` 的 UA 默认值 —— antd v6 没给它设 font-size。这与批次M2 那条
+`button{font-family:inherit}` 是同一类 UA 回落问题，只是这次只影响 font-size
+且没有可见后果，所以不动。）
+
+### 二、构建产物收口：两个方案都验证为「可启动」，明天可直接拍板
+
+先更正我上一条的推荐依据 —— 我曾说"去掉 `rootDir` 就能产出嵌套树"，**错**：
+`tsconfig.build.json` 已 `exclude:["test"]` 且 backend 根目录无 `.ts`，输入只剩
+`src/**`，删掉 `rootDir` 后 TS 推断的公共根仍是 `src`，**照样扁平**。
+
+实测三方不一致的现状：
+
+```
+npm run build（nest build，rootDir "./src"）  → 扁平 dist/main.js
+tsc -p tsconfig.json（无 include/exclude）    → 嵌套 dist/src/main.js + 混入 test/ 与 scripts/（454 文件）
+package.json 的 start:prod                    → node dist/main.js     假设【扁平】
+生产 pm2 实际入口                             → dist/src/main.js      用【嵌套】
+```
+
+**方案 1（统一到扁平）**：不改任何配置，只把生产 pm2 入口改成 `dist/main.js`。
+实测：`npm run build` → 产出 `dist/main.js`（无嵌套、src/ 未被污染）→
+`PORT=3010 node dist/main.js` → **`/api/user/profile` 返回 401** ✓
+即 DI 解析完、鉴权守卫生效、HTTP 层正常。与 `start:prod` 自洽。
+代价：一次生产进程配置变更 + 重启。
+
+**方案 2（统一到嵌套）**：只改 `tsconfig.build.json` 一个值
+`"rootDir": "./src"` → `"rootDir": "."`（**不需要加 include**，`exclude` 已经排掉了
+test 与 scripts）。实测 `npm run build` → 产出 `dist/src/main.js` ✓、
+无扁平残留 ✓、**未混入 test/ 与 scripts/** ✓、`src/` 未被污染 ✓、顶层只有 `src`、439 文件。
+`PORT=3010 node dist/src/main.js` → **`/api/user/profile` 401 ✓ 且
+`/api/comic-studio/open-gallery` 200 ✓**（说明该构建已含今天的 `@Public` 代码）。
+代价：`start:prod` 要从 `node dist/main.js` 改成 `node dist/src/main.js`；生产 pm2 不动。
+
+两者都能跑，区别只在"改生产入口"还是"改构建配置"。**我倾向方案 2**，
+因为它让 `npm run build` 的产物与生产实际运行的路径一致，而不动任何线上进程配置
+（改 pm2 入口一旦写错，重启即失联，回滚窗口更窄）。
+
+两个方案的临时配置改动都已用 `git checkout` 还原，工作区干净。
+
+### 三、当前 dist 的状态（需要你知道）
+
+验证过程中 `backend/dist` 被重建过，**现在是"方案 2 配置"产出的嵌套树**
+（439 文件，含今天的 notify 代码），已实测可启动。也就是说：
+本地服务若现在重启，会加载含 notify 的版本（未配收件人，休眠，不发信）。
+构建前的原始备份仍在 `%TEMP%\qwenwork\backup-landing-M\dist-before-notify`（878 文件）。
+运行中的 `:3000` 进程我**没有重启**，实测仍返回 401；`:5173` 正常；3010 测试实例已清理。
+
+### 四、明天要定的事
+
+1. **构建收口**：方案 1 还是 2（我推荐 2，依据见上）。
+2. **告警邮箱**：先确认生产 `.env` 里 `SMTP_USER` 是哪个地址（你忘了，明天一起查），
+   然后走「你自己在宝塔 MySQL 执行 INSERT」或「发我」二选一。
+   注意 `admin.service.ts:647` 的白名单不含 `notify_*`，且 `:669` 对未知 key 是
+   **静默跳过**，所以后台 API 这条路暂时不通；而且本仓库前端**没有任何 admin 页面**。
+3. **notify 部署授权**（后端改动，需重启 pm2）。
+4. **支付告警正文里的 `buyer_logon_id`（买家登录账号）要不要保留** —— 这是用户 PII
+   走明文邮件，我加它只是为了定位是哪笔钱，你说一句我就改成只留订单号。
+
+
 ## 2026-12-02 批次N（notify 站内告警模块）—— 已完成未部署
 
 提交：`70a17d6` feat(notify) / `1fcdb40` test(tools)。**这是后端改动，部署需重启 pm2，
