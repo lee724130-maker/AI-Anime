@@ -273,3 +273,33 @@ restart 会断连接。
 
 `location =` 只匹配精确路径，**拼错 URL 仍会拿到 200 + index.html**。加固解决的是
 「文件缺失被伪装成存在」，防不住人为提交错地址。
+
+
+### www → 裸域 301（待 DNS，尚未部署）
+
+`ops/nginx/www-301.conf` 已备好但**没有上生产**。实测 `www.anime.leesystem.xyz`
+目前 A / AAAA / CNAME 全部无记录，放进去不会被任何请求命中，只会白做一次 reload。
+
+两个必须注意的技术点：
+
+1. **放置目录不同于 12-01 的 SEO 加固片段。** 那是 `location` 指令，放
+   `/www/server/panel/vhost/nginx/extension/anime.leesystem.xyz/*.conf`（该 include
+   位于 `server {}` 内部）。本文件是完整的 `server` 块，放进 extension 目录会直接
+   语法错误，必须单独放 `/www/server/panel/vhost/nginx/www-301.conf`。
+2. **只监听 :80 是刻意的。** 现有证书只覆盖裸域，给 www 配 `listen 443 ssl`
+   会在 TLS 握手阶段就失败（用户看到安全警告而不是重定向），比不配更糟。
+
+启用步骤（DNS 加好后）：
+
+```bash
+# 1. 确认 DNS 已生效
+dig +short www.anime.leesystem.xyz          # 应返回 47.121.137.131
+# 2. 上传并校验
+scp ops/nginx/www-301.conf root@47.121.137.131:/www/server/panel/vhost/nginx/
+nginx -t                                     # 必须通过再 reload
+nginx -s reload
+# 3. 验证（注意 www 的 https 仍会证书失败，这是预期）
+curl -sI http://www.anime.leesystem.xyz/ | head -3   # 期望 301 → https://anime.leesystem.xyz/
+```
+
+回滚：删掉 `/www/server/panel/vhost/nginx/www-301.conf` 后 `nginx -s reload`。
