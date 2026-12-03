@@ -5,7 +5,9 @@
 /build
 
 # Logs
-logs
+# 锚定到根目录，与本文件 /dist、/node_modules 的写法保持一致；
+# 裸模式在 core.ignorecase=true（Windows）下会吞掉任意层级的同名源码目录
+/logs
 *.log
 npm-debug.log*
 pnpm-debug.log*

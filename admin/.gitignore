@@ -1,5 +1,9 @@
 # Logs
-logs
+# 必须锚定到根目录：裸写 logs 会匹配任意层级，而本机 core.ignorecase=true
+# （Windows），于是小写 logs 连大写目录 Logs 也一起吞掉 ——
+# 曾把源码页 admin/src/pages/Logs 静默忽略，导致该页面从未进过仓库，
+# 而 Dashboard 的 import 还在，结果是 5174 整站编译失败。
+/logs
 *.log
 npm-debug.log*
 yarn-debug.log*
