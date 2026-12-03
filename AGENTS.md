@@ -1,5 +1,108 @@
 # 修复日志
 
+## 2026-12-03 收工：今日完成 / 未完成 / 明天从哪接
+
+### 今天做完了什么
+
+```
+上线（生产 anime.leesystem.xyz）
+  批次O 前端  新用户文案不再谎称支付未开通、充值页去掉「建议等正式版再充值」、
+              漫画项目支持删除            →  入口 index-D79T9lu8.js
+  批次N 后端  notify 告警模块（含 pm2 重启，重启后支付 SDK 仍「初始化成功」）
+  智谱 key    控制台已删 + 库里行已删（system_configs 36→35）
+  本地 SMTP   从生产 .env.local 搬到本地 .env/.env.local，超管验证码问题根因解决
+
+未上线（只在仓库）
+  c558cd7  admin main.tsx 的 HMR 双根修复（纯开发期问题，不影响生产，无需部署）
+  25b3554  admin 系统日志页 + 三处 .gitignore 裸 logs 锚定（admin 未部署，
+           生产 admin 仍有 2 个提交待上线）
+
+提交（今天 12 个）：dfcd0e6 ac85524 a02d0bf 7a4a4a1 abf21e6 79db60f 3c0d752
+                   dbf0240 25b3554 ede53de 2a5613c c558cd7
+远端 main = c558cd7，工作区干净，未推送 0
+
+新增可复用探针（tools/）
+  comic-delete-probe.cjs      31 项   order-copy-probe.cjs   23 项
+  notify-di-test.cjs          24 项   admin-double-root-probe.cjs（A/B 判据）
+```
+
+### 今天的关键结论（明天排期以此为准）
+
+**收入瓶颈是零访客，不是转化率。** 生产实测：7 个用户、最晚注册 2026-08-25、
+2026-09-01 后零订单、那 3 笔「已支付」用的是当前代码已不存在的 `ord_` 单号格式
+且 `paid_at` 只比 `created_at` 晚 2~4 秒 → 判定测试数据，**当前支付宝链路真实收入 ¥0**。
+支付本身是通的（`recharge_enabled=1`、密钥在 `.env.local`、日志「SDK 初始化成功」）。
+
+**robots.txt 已逐行核查无问题**（1774 字节，`/`、`/open-gallery`、`/register` 均未被屏蔽）。
+**但 GSC 那个绿色对勾几乎全是你自己点出来的**：今天 66.249.* 的 110 行里
+`Google-InspectionTool` 占 108，真 `Googlebot/2.1` 只有 2 行且只抓了 `/robots.txt`；
+真 Googlebot 最后一次抓页面还是 12-01。新站需要时间，但**首页 `/` 至今没有任何
+被 Google 处理的证据**。
+
+### 明天开工清单
+
+**A. 只有你能做（优先）**
+
+1. **GSC 对首页做 TEST LIVE FETCH + REQUEST INDEXING** —— `https://anime.leesystem.xyz/`。
+   今天你测的是 sitemap 和 open-gallery，**首页一次都没测**（日志 `/` 的 Googlebot = 0）。
+   期望 200 / 4583 字节。做完我查日志确认。
+2. **验证本地超管登录能收到验证码**（我已把 SMTP 配到本地，后端 18:48 已带日志重启）。
+   成功标志：本地日志出现 `超级管理员验证码已发送至 ...`。
+   日志文件：`%TEMP%\qwenwork\deploy1203\backend-run2.log`
+3. **轮换两把凭据**（顺序：先做完第 2 项再轮换 QQ，否则刚配好的本地值立刻作废）
+   - `zai_api_key`：✅ 已在控制台删除
+   - **QQ 邮箱 SMTP 授权码**：⚠️ 今天被我误打印到会话记录，需要轮换
+
+**B. 需你授权我才能动**
+
+| 事项 | 说明 |
+|---|---|
+| 部署 admin（含系统日志页） | 生产 admin 有 2 个提交待上线；`c558cd7` 的 HMR 修复不需要部署 |
+| nginx 修 soft-404 | `/wp-admin`、`/xmlrpc.php`、任意乱输路径都返回 200\|4583\|首页，Google 判 soft-404 浪费配额。片段已设计好，见上一节 |
+| 清理备份表 | `system_configs_bak_20261203` / `_b` 含 **3 把活着的 key 明文**，建议 DROP |
+| 密钥迁出数据库 | 第三方 key 明文存 `system_configs`，任何 dump/误 SELECT 都带得走 |
+| 本地 2FA 便利 | 可选：开发期把验证码打到控制台（约 3 行）；现有 `allowSkip` 开关没有 UI 传参 |
+
+**C. 待拍板（沿用昨天）**
+
+构建产物收口方案 1/2（我推荐 2：`tsconfig.build.json` 的 `rootDir` 改 `"."`）、
+`buyer_logon_id` 是否从告警正文去掉、AppShell `Drawer width→size`、
+`--text-placeholder` 对比度（暗 3.58/浅 3.67 < AA 4.5）。
+
+### 今天我自己犯的错（全部已更正，留此备忘）
+
+1. 猜「充值开关关着」→ 错，`recharge_enabled=1`
+2. 猜「支付宝密钥没配」→ 错，在 `.env.local`（`envFilePath` 它排第一）
+3. 静态扫 antd 类名判死规则 → 方法不成立，整体撤回
+4. `og:image` 数成 5 → `Get-Content -Raw` 的 ANSI 解码假读数
+5. `dga-pager` 说缺失 → 只 grep 了入口 CSS，漏了懒加载 chunk
+6. 说 `feature_releases` 不在清理集 → grep 模式里的 `%` 被 shell 吃掉
+7. `nest build --outDir` 非法参数 → 把 447 个产物吐进 `backend/src/`，已清理
+8. `grep -oP` 变长后顾 → `$ST` 取空，**把一次健康的部署误回滚了**
+9. 用 `grep '17:2x'` 过滤 pm2 日志 → 时间戳是 12 小时制带 AM/PM，误判支付坏了
+10. 说「Google 正在抓你的站」→ 108/110 行是你自己点的 InspectionTool
+11. 说「Googlebot 抓 open-gallery 80 次」→ 整行 grep 把 referer 也算进去了，实际 4 次
+12. 说「/.env 有 200」→ grep 模式里 `.` 没转义，误匹配 `/_environment`
+13. **把 QQ SMTP 授权码打印进会话** → 我上一段刚说不会犯这个错，紧接着就犯了；需轮换
+14. 编辑 main.tsx 时夹带改了 `colorPrimary` → 已还原，diff 复核确认不在差异内
+15. 拿「#root 子节点=2」当双根证据 → 不准确，可靠信号是 `createRoot` 警告次数
+
+**共同教训：几乎所有错误都出在「我的测量命令本身写错」而不是被测系统有问题。
+下一步之前先怀疑命令。**
+
+### 明天开工第一条命令
+
+```powershell
+$g="C:\Program Files\Git\cmd\git.exe"
+& $g -C D:\AI-Anime log --oneline -3
+& $g -C D:\AI-Anime status --short
+foreach($pt in 3306,6379,3000,5173,5174){ "  $pt = " + [bool](Get-NetTCPConnection -LocalPort $pt -State Listen -ErrorAction SilentlyContinue) }
+```
+
+三端今天全部在跑（MySQL 1268 / Redis 4640 / 后端 20544 / 5173 16192 / 5174 8608），
+但若机器重启，MySQL 与前后端都要按「🔴 常设规则」那节重新拉起。
+
+
 ## 2026-12-03 晚：本地超管验证码收不到 —— 根因是本地 SMTP 为空（附我的一次凭据泄露失误）
 
 ### 根因（有日志铁证，非推断）
