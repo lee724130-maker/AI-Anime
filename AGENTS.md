@@ -1,5 +1,104 @@
 # 修复日志
 
+## 2026-12-03 晚：GSC 提交效果核查（含我连续三次误读日志的自我更正）
+
+用户在 GSC 提交了 sitemap 并贴出 robots.txt 报告（Fetched / 1,774 bytes）。核查结论如下。
+
+### robots.txt 内容：没有问题（逐行核过，HTTP 实测 1774 字节 = GSC 报的字节数）
+
+```
+User-agent: *  +  Allow: /
+Disallow 15 个登录墙路径：/dashboard /tasks /generate /drama /global-assets /user
+  /script /character /video /studio /comic-studio /order /viral /canvas /editor
+Disallow: /api/  Disallow: /static/
+Sitemap: https://anime.leesystem.xyz/sitemap.xml
+```
+
+关键三点全部正确：**`/open-gallery`、`/register`、`/` 都不在任何 Disallow 里**。
+（注意：GSC 显示「Fetched + 绿色对勾」只证明能抓到能解析，**不证明规则对你有利** ——
+一个 `Disallow: /` 的文件同样会显示 Fetched。必须读内容。）
+
+### 我连错三次，都记下来
+
+1. **「Google 正在抓你的站」—— 错。** 按 UA 拆开后今天 66.249.* 的 110 行是
+   `Google-InspectionTool/1.0` **108 行**（用户自己在 GSC 点按钮产生的）
+   + `Googlebot/2.1` **仅 2 行**，且只抓了 `/robots.txt`。
+   真 Googlebot 最后一次抓页面是 12-01 18:34，抓的还是旧入口 `index-Dv8JAyB0.js`。
+2. **「Googlebot 抓 /open-gallery 80 次」—— 错。** 我按整行 grep，把资源请求
+   **referer 字段里的 open-gallery** 也算进去了。按 `$7` 精确统计实际是 **4 次**
+   （且这 4 次也全是 InspectionTool）。
+3. **「/.env 有请求拿到 200」—— 错。** 我的 grep 模式 `"GET /.env"` 里
+   **`.` 没转义**，它是通配符，于是 `/_environment`（`/`+`_`+`env`…）和 `/venv/`
+   被误匹配进来。改用 awk 的 `$7=="/.env"` 精确比较后：
+   **`/.env*` 拿到 200 的次数 = 0，从未泄露。**
+
+**教训：判断爬虫要看 UA 不能只看 IP 段（本次有 15 个非 66.249 的 IP 伪装
+`Googlebot` UA 扫 WordPress 路径），反之也一样；统计路径要用字段等值比较，
+不要整行 grep；grep 模式里的 `.` 该转义就转义。**
+
+### 安全面核查结果：防护有效
+
+```
+/.env          → 444 ×96、404 ×85、301 ×16，无 200
+/.env.local/.production/.dev/.staging/.bak/.development → 全部 444/404
+现场复现 /.env、/.env.local、/.git/config → 000（nginx 直接断开，即 444 行为）
+nginx root = /home/www/ai-anime/frontend/dist，其中 .env 文件数 = 0
+真实 .env 在 /home/www/ai-anime/backend/，在 web root 之外
+```
+
+伪装 Googlebot 的扫描器网段：`45.138.12.x`、`45.148.10.x`、`195.178.110.x`、
+`93.123.109.166`，扫的是 `/wp/wp-json/`、`/wordpress/`、`/cms/`、`/blog/` 等
+WordPress 路径 —— 本站不是 WP，这些请求最终落到 SPA 回退。
+
+### 确认一个真实 SEO 隐患：全站 soft-404
+
+```
+/wp-admin  /wp-json  /xmlrpc.php  /wp-login.php  → 200 | 4583 | text/html
+/this-path-really-does-not-exist-xyz             → 200 | 4583 | text/html
+/open-gallery（真路由）                            → 200 | 4583 | text/html   完全一样
+```
+
+`try_files ... /index.html` 让**任何不存在的路径都返回首页 200**，Google 无法区分
+真页面与乱输路径 → 判为 soft-404 并浪费抓取配额。对刚提交、配额本就有限的新站影响被放大。
+
+**建议修法（属 nginx 生产配置改动，需授权）**：在 `ops/nginx/` 加片段，对已知扫描前缀
+直接返回 404，而不是回落到 SPA：
+
+```nginx
+location ~* ^/(wp-|xmlrpc|\.git|phpmyadmin|cgi-bin) { return 404; }
+```
+
+`/.env` 已有 444 防护，不必重复。注意这个片段是 `location`，可以放进
+`extension/anime.leesystem.xyz/`（该 include 在 `server{}` 内部，只接受 location）；
+完整 `server` 块才必须放 `/www/server/panel/vhost/nginx/`。
+
+### 今天还完成的
+
+- **智谱 key 彻底清理**：用户在控制台删除，我删了库里的行
+  （`system_configs` 36→35 行，`zai_api_key` 数量=0）。删除前建了
+  `system_configs_bak_20261203b`（36 行）备份。删除不影响服务
+  （`pm2 online restarts=69 unstable=0`，站点 200/401/200，零 ERROR）。
+  核实过智谱现状：视频链被 `activeVideoModels.some(m=>m.provider==='zhipu')`
+  门控而 zai 的 `capabilities:['text']` 不含 video → 视频已用不到；
+  `chatCompletion` 全程不引用 `zai_api_key` → LLM 也用不到；
+  只有图片 auto 链 `:449 if (zhipuKey)` 仍留着它作最后兜底，而历史上
+  `Using 智谱 CogView-4 for image generation` = 0 次，从未真正生效过。
+- **5174 整站编译失败已修**（`25b3554`）：根因是 `admin/.gitignore:2` 裸写 `logs`
+  在 `core.ignorecase=true` 下吞掉了源码目录 `admin/src/pages/Logs`，
+  该目录从未进过仓库（`git log --all` 为空），而 Dashboard 的 import 还在。
+  三处 `.gitignore` 的裸 `logs` 全部锚定为 `/logs`，并补上页面。
+  验证：`tsc -b` 与 `npm run build` 均 EXIT=0，`/admin/src/pages/Logs/index.tsx` → 200，
+  浏览器访问 :5174 无 error overlay。
+
+### 下一步（GSC 侧，只有用户能做）
+
+日志显示 **Googlebot 从未抓过首页 `/`**（今天 `/` 的 Googlebot 次数 = 0）。
+建议用户在 GSC 对 `https://anime.leesystem.xyz/` 做 TEST LIVE FETCH（应 200 / 4583 字节）
+再点 REQUEST INDEXING。首页才是最重要的页面。
+之后隔几天查日志看有没有**真 `Googlebot/2.1`**（不是 InspectionTool）来抓 `/` 和
+`/open-gallery` —— 那才是提交真正生效的标志。
+
+
 ## 2026-12-03 部署上线：notify 邮件可读性修复（dbf0240）
 
 用户授权部署 + 重启 pm2。纯后端改动，前端未动。
