@@ -1,5 +1,86 @@
 # 修复日志
 
+## 2026-12-03 部署上线：批次N（notify 告警模块，后端 + 重启 pm2）
+
+用户授权「部署 notify、走完整流程并重启 pm2、收件邮箱稍后再配」。
+
+### ⚠️ 第一次尝试被我自己的脚本误杀了（重要教训）
+
+第 1 版部署脚本一切正常（预检全过、切换成功），但在第 7 步取 pm2 状态时用了：
+
+```bash
+pm2 describe ... | grep -oP '(?<=status +\| +)\w+'
+```
+
+**POSIX grep 的 `-P` 不支持变长后顾**，报 `lookbehind assertion is not fixed length`，
+`$ST` 取成空字符串 → 我的自动回滚判据 `[ "$ST" != "online" ]` 成立 →
+**脚本把一个健康的部署回滚掉了**。
+
+讽刺的是这个自动回滚本身是对的机制（后端起不来必须立刻还原），只是判据建在了一条
+坏命令上。当时真实指标全部正常：`bootstrap=1`、`Cannot find module=0`、`ERROR=0`、
+`DELETE 路由=1`。回滚后生产仍是 200/401，**没有造成任何宕机**。
+
+第 2 版改成 **用 `node` 解析 `pm2 jlist` 的 JSON**，并把回滚判据换成可靠信号组合：
+`status=online` + `HTTP /api/user/profile=401` + `匿名 open-gallery=200` +
+`Cannot find module=0` + `bootstrap>0`。一次通过。
+
+**教训：判断进程状态不要用正则去啃 pm2 那张带制表符方框的表**（这个坑 12-02 就记过
+一次「awk 取到方框」，这次换了个形式又踩）。用 `pm2 jlist` + JSON 解析。
+
+### 部署实测
+
+```
+包 backend-o.tar.gz 478,623 B
+SHA bebd82da7bdda9b0c258f3f2704f2c9af9f86927076fef48aee8d6ec152a3ee7（已 tolower，远端一致）
+487 条目，test/ 混入 0，反斜杠条目 0
+切换前：main.js 4495 B，notify 目录不存在，pm2 online restarts=65 unstable=0
+回滚点：rollback/20261203-160355/backend-dist.tar.gz（478,928 B，tar tzf 已校验）
+       + backend/dist.old-20261203-160355
+       + rollback/20261203-160355/env.snapshot
+预检：src/main.js ✓ 无扁平残留 ✓ 无 test/ ✓ notify 产物=2 ✓ security=6（与线上一致）✓
+     DELETE 路由 ✓ @Public=2 ✓ SQL 无 COLLATE utf8mb4_0900 ✓ 支付配置读取 ✓
+     告警接线 payment/ai-service/cleanup = 4/2/1 ✓
+重启后：pm2 online  restarts 67→68  unstable=0
+       站点根 200 · api 401 · open-gallery 200 · 匿名 DELETE 401 · 未签名 static 403
+       sitemap 200|2092 · robots 200|1774 · favicon 200|3953
+       bootstrap=2 · CannotFindModule=0 · ERROR=0 · collation 累计 0
+       ★ 支付 SDK 初始化成功 = 1（重启没弄坏支付 —— 这是我最担心的一项）
+       前端入口仍是 index-D79T9lu8.js（批次O 未受影响）
+磁盘 56% 剩 17G，rollback 占用 8.7M
+```
+
+### notify 在生产「已装载」的证据（以及还没做到的）
+
+```
+app.module.js 引用 notify.module = 2 次，NotifyModule = 1 次
+ai-service.util.js      notify.alert=2  cleanup.service.js notify.alert=1
+payment.controller.js   notify.alert=4
+16:04:00 [NestApplication] Nest application successfully started
+近 100 行 Nest 错误 = 0；error log 最后修改 15:32:40（早于部署），近 100 行 ERROR = 0
+```
+
+**bootstrap 能完成本身就是 DI 成功的证明** —— 三个模块的构造函数都新增了
+`NotifyService` 参数，任何一处注入失败，Nest 都会抛
+`Nest can't resolve dependencies` 并根本走不到 "successfully started"。
+
+**但必须如实说明：告警发送链路在生产尚未被真正跑通过一次。** 原因有两个，都不是故障：
+
+1. `system_configs` 里 `notify_*` 行数 = 0，没有收件人；
+2. 磁盘当前 56% < 阈值 85%，`checkDisk()` 会直接 `return`，**根本不会调用 `alert()`**，
+   所以日志里连「告警未配置收件人」这条 warn 都不该出现（实测确实 = 0，符合预期）。
+
+要真正验证，需要配好收件人 + 临时把 `notify_alert_disk_pct` 调到 10 再重启，
+按之前写的流程走（见「决策 2」）。**等你给邮箱。**
+
+### 一个差点让我否决上线的误判（已在上一节记录）
+
+`cleanup.service.js` 产物里 `utf8mb4_0900` 命中 1 次，而 12-02 是 0 次，我一度以为
+清理功能又要被打挂。查上下文发现那处出现在**我自己写的告警文案字符串里**
+（「历史同类故障：MySQL 5.7 不支持 utf8mb4_0900_ai_ci」），是字符串字面量不是 SQL。
+决定性判据应该搜 `COLLATE utf8mb4_0900`（= 0 ✓）而不是裸搜 `utf8mb4_0900`。
+部署脚本第 2 版已改成断言前者。
+
+
 ## 2026-12-03 部署上线：批次O（三处付费路径文案 + 漫画项目删除）
 
 用户授权。上线内容 = `dfcd0e6 / ac85524 / a02d0bf / abf21e6`（外加文档提交 `7a4a4a1`）。
