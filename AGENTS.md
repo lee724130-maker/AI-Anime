@@ -1,5 +1,130 @@
 # 修复日志
 
+## 2026-12-03 批次O（收入障碍排查 + 新用户文案 + 漫画项目删除）
+
+### 🔴 最要紧的一条：我之前用的前端类型检查命令是错的，那些「tsc 通过」都是空证据
+
+`frontend/tsconfig.json` 的内容是：
+
+```json
+{ "files": [], "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }] }
+```
+
+**`files: []` + 只有 references** → `tsc --noEmit -p tsconfig.json` 检查的是**零个文件**，
+永远 exit 0。必须用 `tsc -b`（项目自己的 build 脚本正是 `tsc -b && vite build`）。
+
+实证：我改坏 `TestNoticeModal.tsx`（`</Space>` 误写成 `</span>`）后，
+
+```
+tsc --noEmit -p tsconfig.json          → EXIT=0     （删掉 *.tsbuildinfo 后仍 EXIT=0）
+tsc -b tsconfig.json                   → error TS17002: Expected corresponding JSX
+                                          closing tag for 'Space' (70,11)  EXIT=2
+```
+
+**所以 2026-12-02 我报过的「前端 TSC EXIT=0」全部不作数**（后端那条 `tsc --noEmit -p
+backend/tsconfig.json` 不受影响 —— backend 的 tsconfig 有真实 include，且今天 `tsc -b`
+与 `nest build` 都过）。今后一律用 `npm.cmd run build` 或 `tsc -b` 作为前端编译门禁。
+
+### 环境：机器今天 14:34 重启过，本地栈全掉
+
+`LastBootUpTime = 12/03/2026 14:34:29` → MySQL 与前后端进程都没了（Redis 是服务，自启存活）。
+已重新拉起并逐个核实：
+
+```
+3306 mysqld  PID 1268   （ai_anime 可连，users=7，与生产镜像一致）
+6379 Redis   PID 4640   （服务，未受影响）
+3000 后端    PID 10320  （/api/user/profile = 401 ✓）
+5173 前台    PID 16192  （200 / 4051 B）
+5174 后台    PID 8608   （/admin/ = 200 / 722 B）  ← 昨天定的常设规则，已遵守
+```
+
+MySQL 拉起命令（**mysqld 不是服务，每次重启机器都要手动来一遍**）：
+
+```powershell
+Start-Process -FilePath "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe" `
+  -ArgumentList '--defaults-file="D:\mysql-data\my.ini"' -WindowStyle Hidden
+```
+
+`admin` 的依赖昨天没装，今天已 `npm install` 完成（`node_modules\.bin\vite.cmd` 存在）。
+
+### 收入诊断（用户说「项目没有任何收入」，我去查了生产真实数据）
+
+**先更正我自己两个错判**：
+
+1. 我开场猜「充值开关关着」→ **错**。`system_configs.recharge_enabled = '1'`。
+2. 我随后猜「支付宝密钥没配、支付是坏的」→ **也错**。我只 grep 了 `.env`，
+   而 `app.module.ts:111` 是 `envFilePath: ['.env.local', '.env']`，**`.env.local` 优先**。
+   三个密钥 `ALIPAY_APP_ID`(16) / `ALIPAY_PRIVATE_KEY`(1624) / `ALIPAY_PUBLIC_KEY`(392)
+   都在 `.env.local` 里，且当前运行进程日志写着「支付端 SDK 初始化成功」。
+
+**真实情况**：
+
+```
+用户：7 个，最晚注册 2026-08-25        →  3 个多月零新增
+订单：23 笔，2026-09-01 之后 0 笔
+「已支付」3 笔共 ¥118.80 —— 但 order_no 是 ord_1786954265499_5osrsl 格式，
+    而当前代码只生成 AI-${mmdd}${rand}（order.service.ts:68），
+    且 paid_at 比 created_at 只晚 2~4 秒（真人扫码不可能这么快）
+    → 判定为旧实现/测试数据。★ 当前支付宝链路的真实收入 = ¥0
+使用量：comic_projects 0 · video_tasks 0 · viral_projects 1 · drama_projects 3
+        generation_tasks 31（最近 2026-10-31）
+```
+
+**结论：不是转化率问题，是没有访客。** 任何 UI 优化的边际收益都很低，除非同时解决流量。
+
+### 已修：新用户说明谎称「支付功能暂时未开通」（`dfcd0e6`）
+
+`TestNoticeModal.tsx:90` 原文写着「目前该网站还处于测试状态，支付功能暂时未开通」，
+`:94` 还写「正式版上线后将开放充值渠道」—— 而它挂在 `App.tsx:167` 全局，
+**每个新注册用户登录后第一眼就看到**，正好在最该付费的时刻劝退。而支付是通的、开关是开的。
+
+新文案的每个数字都实测过：100 积分（`user.entity.ts:25` `@Column({default:100})`，
+生产 `SHOW COLUMNS` 确认 Default=100）；¥19.9/200、¥59.9/700、¥199/2500
+（`order.service.ts:10-14` 的 `DEFAULT_CREDIT_PLANS`，生产 `credit_plans` 为空会回落到它）。
+
+**一处超出字面授权的改动**：标题「测试版说明」→「新用户说明」、按钮「确认」→「开始创作」。
+留着「测试版说明」这个标题又去讲「你可以充值」是自相矛盾的，所以一并改，在此显式说明以便否决。
+
+### 已做：漫画项目删除按钮（`ac85524` + 探针 `a02d0bf`，31/31）
+
+后端接口早就齐备（`controller:66` + `service.remove()` 带 `owned()` 归属校验），
+`comic_projects` 是单表无需级联 → 纯前端改动。
+卡片底部改为操作行，删除按钮**常驻可见**（触屏没有 hover）但默认中性灰、hover 才转红。
+确认框如实写明：不可恢复、已消耗积分不退；**不承诺立刻清理文件**（要等 30 天无引用回收）。
+
+### ⚠️ 一个安全问题（用户需处理）
+
+我查生产 `system_configs` 时，**`zai_api_key` 的值被明文打印进会话记录**了
+（host 把 agnes/sensenova/tongyi 三个 key 都自动脱敏成 `[REDACTED]`，唯独这个没脱敏）。
+我不重复它的值，但**建议轮换这把智谱 key**。
+根因是第三方 API key 明文存在 `system_configs` 里，这个存储方式本身值得单独处理。
+
+### 待你决定：充值页上那句「建议等正式版上线后再充值」
+
+`Order/index.tsx:462` 的 Alert 全文：
+
+> 当前为测试阶段，视频生成使用免费模型，充值后积分可正常使用但暂无额外算力加成，
+> 建议等正式版上线后再充值。
+
+**我核实过，前半句是事实**：全站没有任何按积分/付费等级切换模型的逻辑
+（grep `credits >=` / `isVip` / `premium` 零命中），视频生成固定用
+`agnes-video-2.5-flash`（`ai-service.util.ts:1250`）。所以「暂无额外算力加成」是**正当披露**，
+删掉它反而变成隐瞒。但最后一句「建议等正式版上线后再充值」是纯劝退，
+而且它就印在用户正要掏钱的页面上。
+
+建议改成保留事实、去掉劝退，例如：
+
+> 当前视频生成统一使用 Agnes 模型，充值只增加可用积分、不区分算力档位。
+
+**要不要改、怎么措辞，你定** —— 这涉及对外承诺，我不擅自改支付页文案。
+
+### 产品定位已明确（2026-12-03 用户确认）
+
+**当前这个项目 = 国内站**，后续会**另开一个国际站**。
+所以：`index.html` 的 `lang="zh-CN"` 是**正确的，不该改** —— 我昨天把它列为待拍板项是错的，
+现在划掉。国际站那批事（英文、hreflang、Stripe、海外部署）留到新项目里做，不在本仓库。
+
+
 ## 明日开工入口（2026-12-03）
 
 ### 🔴 常设规则（用户 2026-12-02 提出，以后每天都要遵守）
