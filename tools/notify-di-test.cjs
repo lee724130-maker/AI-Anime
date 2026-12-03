@@ -90,6 +90,12 @@ process.chdir(BACKEND);
   ok('3h 正文带上被抑制次数', /已被抑制 1 次/.test(lastText), lastText.replace(/\n/g, ' | ').slice(0, 150));
   ok('3i 主题带统一前缀', /^\[AI-Anime 告警\]/.test(lastSubject), lastSubject);
 
+  // 2026-12-03 第一封真实告警发到用户邮箱后发现的四个可读性问题，这里立成门禁
+  ok('3h2 时间同时给出 UTC 与本地时间（原来只有 ISO，运维要心算时区）',
+     /Z（本地 /.test(lastText), lastText.split('\n')[0]);
+  ok('3h3 主机名不再是 unknown（原来读 process.env.HOSTNAME，pm2 进程里没有）',
+     /^主机：(?!unknown).+/m.test(lastText), (lastText.match(/^主机：.*$/m) || [''])[0]);
+
   // 3j 不同 key 互不干扰
   notify.throttle.clear();
   await notify.alert('t-keyA', 'A 故障', 'a');

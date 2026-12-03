@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as nodemailer from 'nodemailer';
+import * as os from 'os';
 import { DistributedLockService } from '../../common/services/distributed-lock.service';
 
 const execFileAsync = promisify(execFile);
@@ -85,9 +86,14 @@ export class NotifyService {
       }
 
       const subject = `[AI-Anime 告警] ${title}`;
+      // 2026-12-03 第一封真实告警发到用户邮箱后暴露的四个可读性问题，在这里修掉：
+      //   1) 原来只给 ISO UTC（08:34:00Z），而服务器与运维都在 +08:00，看着要心算；
+      //   2) 原来读 process.env.HOSTNAME，pm2 起的进程里没这个变量，恒为 unknown；
+      //      改用 os.hostname()，它是从内核拿的，不依赖环境变量。
+      const stamp = new Date();
       const lines = [
-        `时间：${new Date().toISOString()}`,
-        `主机：${process.env.HOSTNAME || 'unknown'}`,
+        `时间：${stamp.toISOString()}（本地 ${stamp.toLocaleString('zh-CN', { hour12: false })}）`,
+        `主机：${os.hostname() || 'unknown'}`,
         `键：${key}`,
       ];
       if (suppressed > 0) lines.push(`（同类告警在节流窗口内已被抑制 ${suppressed} 次）`);
@@ -194,10 +200,22 @@ export class NotifyService {
     if (!Number.isFinite(pct)) return;
     const threshold = await this.getConfigInt('notify_alert_disk_pct', DEFAULT_DISK_PCT);
     if (pct < threshold) return;
+    // df -P 的输出单位是 1024 块，直接贴数字（如「已用：21712412」）要人自己除以
+    // 1024² 才知道多大，第一封真实告警就是这么发的，读的人根本判断不了严重性。
+    // 这里统一换算成 GiB，并把总容量与已用率也带上。
+    const gib = (raw: string) => {
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? `${(n / 1048576).toFixed(1)} GiB` : `${raw} KB`;
+    };
     await this.alert(
       'disk-usage',
       `磁盘使用率 ${pct}% 超过阈值 ${threshold}%`,
-      `挂载点：${cols[5] || 'unknown'}\n已用：${cols[2]}\n可用：${cols[3]}\n` +
+      `挂载点：${cols[5] || 'unknown'}\n` +
+      `已用率：${pct}%（阈值 ${threshold}%）\n` +
+      `总容量：${gib(cols[1])}\n` +
+      `已用：${gib(cols[2])}\n` +
+      `可用：${gib(cols[3])}\n` +
+      `工作目录：${process.cwd()}\n` +
       `清理建议：/home/www/ai-anime/rollback/ 与 backend/output/ 是主要占用`,
       60,
     );
