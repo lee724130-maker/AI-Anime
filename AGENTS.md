@@ -1,5 +1,76 @@
 # 修复日志
 
+## 2026-12-03 notify 告警邮箱已配置，并在生产跑通一次真实告警
+
+用户授权由我操作生产库。
+
+### 先确认了发件账号（用户忘了）
+
+```
+SMTP_USER = 1012453931@qq.com     （同时也是 SUPER_ADMIN_EMAIL）
+SMTP_HOST = smtp.qq.com   SMTP_PORT = 465
+SMTP_PASS 长度 16                  ← 16 位正是 QQ 邮箱「授权码」格式，不是登录密码，配置正确
+```
+
+`.env.local` 与 `.env` 里的 SMTP_USER 一致，实际生效的是 `.env.local`（`app.module.ts:111`）。
+口令只报长度，没有读取内容。
+
+**收件人就填这个地址本身** —— 同域自投递最稳，QQ→Gmail/Outlook 很容易进垃圾箱。
+
+### 写入的两条配置（均幂等）
+
+```sql
+INSERT INTO system_configs (config_key, config_value, description)
+VALUES ('notify_alert_email','1012453931@qq.com','运维告警收件人')
+ON DUPLICATE KEY UPDATE config_value = VALUES(config_value);
+```
+
+- 写入前：`system_configs` 34 行、`notify_*` 0 行
+- 先建备份表 `system_configs_bak_20261203`（34 行，可回退）
+- 写入后：36 行，`notify_alert_email` 该行数量 = **1**
+- **再执行一次仍然 = 1** → 幂等成立（靠 `config_key` 唯一索引 + ON DUPLICATE）
+- 临时写 `notify_alert_disk_pct = 10` 用于触发验证，验证完已 UPDATE 回 **85**
+
+### 真实告警已在生产发出（这是最有价值的一步）
+
+配置**不需要重启就生效** —— `getRecipient()` 与 `getConfigInt()` 都是每次调用时实时查库。
+
+```
+预测 @Interval(30min) tick = 16:33:57
+实际                       = 16:34:01   （差 4 秒，定时器模型得到验证）
+
+2026-12-03 16:34:01 [info] [NotifyService] 告警已发送：
+  [AI-Anime 告警] 磁盘使用率 56% 超过阈值 10%
+```
+
+`告警已发送` 这行只在 `transporter.sendMail()` **成功返回后**才打印
+（`notify.service.ts:124-125`），所以 **QQ 的 SMTP 服务器已接受该邮件**。
+同时：失败/跳过类日志（`告警发送失败`、`告警编排失败`、`df 执行失败`、`SMTP 未配置`）
+全部为空；`pm2 online restarts=68 unstable=0`；error log 近 200 行 ERROR = 0。
+
+**仍未闭环的一点**：我只能证明 SMTP 服务器收下了这封信，
+**不能证明它进了你的收件箱**（可能落在垃圾箱）。需要你去 `1012453931@qq.com`
+看一眼，**收件箱和垃圾箱都要查**。你说一句结果，我再决定要不要调整发件方式
+（比如换 `From` 显示名、或改发信域名 SPF 记录）。
+
+### 复原与收尾
+
+```
+notify_alert_disk_pct 已从 10 改回 85
+验证：磁盘 56% < 阈值 85% → 不会再触发 ✓
+notify_* 最终 2 行：notify_alert_email=1012453931@qq.com、notify_alert_disk_pct=85
+system_configs 总行数 36
+临时脚本与 /tmp/deployN 已清理
+备份表 system_configs_bak_20261203（34 行）保留，需要回退随时可用
+```
+
+### 为什么选「等定时器自然触发」而不是重启
+
+`@Timeout(60_000)` 只在启动后 60 秒跑一次，重启能立刻触发；但重启会让站点有约 15 秒
+不可用窗口。既然 `@Interval(30min)` 本来就会跑，等 20 分钟是零风险的选择，
+所以没有额外重启。
+
+
 ## 2026-12-03 部署上线：批次N（notify 告警模块，后端 + 重启 pm2）
 
 用户授权「部署 notify、走完整流程并重启 pm2、收件邮箱稍后再配」。
