@@ -66,7 +66,7 @@ export default function TestNoticeModal() {
       title={
         <Space>
           <ExperimentOutlined style={{ color: 'var(--primary)' }} />
-          <span>测试版说明</span>
+          <span>新用户说明</span>
         </Space>
       }
       closable={false}
@@ -78,20 +78,23 @@ export default function TestNoticeModal() {
             不再提示
           </Checkbox>
           <Button type="primary" loading={loading} onClick={handleConfirm}>
-            确认
+            开始创作
           </Button>
         </div>
       }
     >
       <Paragraph style={{ marginBottom: 8 }}>
-        感谢您体验 <Text strong>AI 短剧创作平台</Text>！
+        欢迎使用 <Text strong>AI 动漫短剧创作平台</Text>！
       </Paragraph>
       <Paragraph style={{ marginBottom: 8 }}>
-        目前该网站还处于<Text strong>测试状态</Text>，<Text strong>支付功能暂时未开通</Text>，注册即可获赠{' '}
-        <Text strong type="success">100 积分</Text>。
+        注册即赠 <Text strong type="success">100 积分</Text>
+        ，可直接体验文生图、文生视频、热门创作解析、短剧生成与漫画工作室。
       </Paragraph>
       <Paragraph style={{ marginBottom: 0 }}>
-        您可以先使用积分体验文生图、文生视频、热门创作解析、短剧生成等全部功能； 正式版上线后将开放充值渠道，届时积分不足也能随时补充。
+        积分不足时可在<Text strong>充值中心</Text>随时补充：
+        体验版 <Text strong>¥19.9</Text>（200 积分）、
+        创作者版 <Text strong>¥59.9</Text>（700 积分）、
+        工作室版 <Text strong>¥199</Text>（2500 积分）。
       </Paragraph>
     </Modal>
   );
