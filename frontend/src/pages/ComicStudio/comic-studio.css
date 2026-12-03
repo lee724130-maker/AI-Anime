@@ -177,6 +177,31 @@
 }
 .cst-pcard__cta.ant-btn:hover { filter: brightness(1.06); box-shadow: var(--glow); }
 
+/* ---------- 批次O：卡片操作行（打开项目 + 删除） ----------
+   刻意不做「hover 才显现删除」：触屏设备没有 hover，删除入口必须常驻可见，
+   否则手机端用户根本找不到删除。删除按钮默认是中性灰，hover 才转红——
+   避免整页一排红色炸弹，同时保证可发现性。 */
+.cst-pcard__acts { display: flex; gap: var(--sp-2); margin-top: auto; }
+.cst-pcard__acts .cst-pcard__cta { flex: 1 1 auto; margin-top: 0; }
+.cst-pcard__del.ant-btn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--r-md);
+  color: var(--text-secondary) !important;
+  background: transparent !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: none;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.cst-pcard__del.ant-btn:hover,
+.cst-pcard__del.ant-btn:focus-visible {
+  color: var(--danger) !important;
+  border-color: var(--danger) !important;
+  background: color-mix(in srgb, var(--danger) 12%, transparent) !important;
+}
+
 /* ---------- 空态舞台 ---------- */
 .cst-stage {
   display: grid;
