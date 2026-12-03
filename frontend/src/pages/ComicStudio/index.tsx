@@ -138,6 +138,45 @@ export default function ComicStudioPage() {
 
   useEffect(() => { loadProjects(); }, [loadProjects]);
 
+  /** 批次O：删除漫画项目。
+   *  后端 DELETE /api/comic-studio/:id 早就存在（comic-studio.controller.ts:66），
+   *  service.remove() 走 owned() 归属校验（非本人项目 404），comic_projects 是单表
+   *  （分格在 panel_spec、剧本在 script 两个 text 列），所以 repo.remove 一次删净、无需级联。
+   *  如实告知两件事，不粉饰：
+   *    1) 不可恢复 —— 没有软删除也没有回收站；
+   *    2) 已消耗的积分不退（total_credits 只是历史记录，删除不产生退款）。
+   *  磁盘文件（导出 zip / 设定本 sheet）后端不会立刻删，会等 CleanupService 的
+   *  30 天无引用回收（cleanup.service.ts:216-217 把它们计入引用集，行删掉即失去引用），
+   *  所以这里不承诺「同时清理文件」。 */
+  const deleteProject = useCallback((p: any) => {
+    Modal.confirm({
+      title: `删除项目「${p.title || '未命名'}」？`,
+      icon: <DeleteOutlined />,
+      content: (
+        <div>
+          <p style={{ marginBottom: 8 }}>
+            删除后<b>无法恢复</b>：大纲、角色设定本、分格脚本与已生成的图都会一并移除。
+          </p>
+          <p style={{ marginBottom: 0 }}>
+            该项目<b>已消耗的积分不会退还</b>。
+          </p>
+        </div>
+      ),
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await api.delete(`/api/comic-studio/${p.id}`);
+          message.success('项目已删除');
+          await loadProjects();
+        } catch (e: any) {
+          message.error(e?.response?.data?.message || '删除失败，请重试');
+        }
+      },
+    });
+  }, [loadProjects]);
+
   const applyProject = useCallback((data: any) => {
     setProjectId(data.id);
     // 记住最近打开的项目，供 OpenGallery「去角色设定本」直接返回（§18 边界修复）
@@ -920,8 +959,15 @@ export default function ComicStudioPage() {
                     <span className="cst-pcard__row">分格：{p.panel_count || 0} 格</span>
                     {p.updated_at && <span className="cst-pcard__row">更新：{String(p.updated_at).slice(0, 16).replace('T', ' ')}</span>}
                   </div>
-                  <Button type="primary" block className="cst-pcard__cta"
-                    onClick={(e) => { e.stopPropagation(); openProject(p.id); }}>打开项目</Button>
+                  <div className="cst-pcard__acts">
+                    <Button type="primary" className="cst-pcard__cta"
+                      onClick={(e) => { e.stopPropagation(); openProject(p.id); }}>打开项目</Button>
+                    <Tooltip title="删除项目">
+                      <Button danger className="cst-pcard__del" icon={<DeleteOutlined />}
+                        aria-label={`删除项目 ${p.title || '未命名'}`}
+                        onClick={(e) => { e.stopPropagation(); deleteProject(p); }} />
+                    </Tooltip>
+                  </div>
                 </div>
               ))}
             </div>
