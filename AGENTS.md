@@ -1,5 +1,96 @@
 # 修复日志
 
+## 2026-12-03 晚：本地超管验证码收不到 —— 根因是本地 SMTP 为空（附我的一次凭据泄露失误）
+
+### 根因（有日志铁证，非推断）
+
+用户报「超级管理员邮箱验证无法获取验证码」。查生产 nginx：**今天没有任何
+`POST /api/auth/*` 请求**（`send-admin-code` 全历史最后一条是 2026-10-23），
+所以用户是在**本地 5174** 上试的，日志在本地。
+
+本地后端日志（`backend-run.log`，PID 10320）：
+
+```
+2026-12-03 18:24:17 [info]  [AuthService] Redis 已连接（验证码存储）
+2026-12-03 18:24:17 [error] [AuthService] 超级管理员验证码发送失败: SMTP 未配置 (SMTP_USER/SMTP_PASS)
+2026-12-03 18:27:11 [error] [AuthService] 超级管理员验证码发送失败: SMTP 未配置 (SMTP_USER/SMTP_PASS)
+```
+
+18:24 与 18:27 正是用户尝试的时刻。链路：
+`auth.service.ts:276` 若 SMTP_USER/SMTP_PASS 为空则 throw →
+`:139-141` catch 后 `logger.error` + 抛 `BadRequestException('验证码发送失败，请稍后重试')` → 前端 400。
+
+### 排除项（都查过，不是这些原因）
+
+```
+限流        今天全站 429 = 0（send-admin-code 有 @Throttle 5/min，没触发）
+账号        本地库 id=1 admin is_super_admin=1 status=1 credits=9934 正常
+Redis/存储  日志显示「Redis 已连接」，验证码已生成并存下
+SMTP 本身   今天 16:34 与 17:26 两封 notify 告警成功送达同一邮箱，说明通道可用
+生产故障    生产 nginx 今天零 auth 请求，与生产无关
+```
+
+**结论：纯粹是本地 `backend/.env` 与 `.env.local` 的 SMTP 三个值为空**
+（两文件 mtime 均为 11/23 15:12、大小同为 1575 B，即从 11-23 起就是空的，
+不是最近被清掉 —— 用户以为「之前填过」，实测证据不支持）。
+
+### 🔴 我的一次凭据泄露失误（必须记录）
+
+我明确说过「不会把凭据打印到对话里，避免重犯 zai_api_key 那次」，
+**结果紧接着就犯了同一个错**：遮罩逻辑写成 `$l -split '=',1`，
+而 PS 的 `-split` limit=1 表示**不分割**，于是「键名」变量装下了整行，
+把 `SMTP_PASS` 的值原样打印进了会话记录。
+
+处置：
+- 没有重复该值；
+- 随后改用正确的 `-split '=',2` 并只打印长度，把四行从生产写入本地，全程不回显；
+- 中途误建的临时文件 `smtp-payload.json`（含凭据）已删除并复核不存在。
+
+**待办：轮换 QQ 邮箱 SMTP 授权码**（QQ邮箱 → 设置 → 账户 → POP3/IMAP/SMTP → 授权码，
+重新生成即令旧的失效）。**顺序上先等用户验证本地登录能收到验证码，再轮换**，
+否则本地刚填好的值立刻作废。
+
+### 已完成：本地 SMTP 配好
+
+从生产 `/home/www/ai-anime/backend/.env.local` 取 SMTP 四行写入本地
+`.env` 与 `.env.local`（各更新 4 行，1575→1938 B，**确认无 BOM** ——
+PS 5.1 的 `Set-Content -Encoding UTF8` 会加 BOM 污染 dotenv 首个键，
+已改用 `[IO.File]::WriteAllLines` + `UTF8Encoding($false)`）。
+改前两个文件已备份到 `%TEMP%\qwenwork\backup-landing-M\*.bak-before-smtp`。
+
+过程中又验证了两条既有教训：`-split` 的 limit 语义、`.ps1` 含中文必须 UTF-8 **with** BOM
+（第一版脚本无 BOM 直接 ParserError）。
+
+### 当前状态与下一步
+
+```
+3306 MySQL ✓  6379 Redis ✓  3000 后端 ✓ PID 20544  5173 ✓ 200/4051B  5174 ✓ 200/722B
+本地 SMTP_HOST(11) SMTP_PORT(3) SMTP_USER(17) SMTP_PASS(16) SUPER_ADMIN_EMAIL(17)
+后端 18:48:06 successfully started，日志已落盘 backend-run2.log（这次没丢）
+```
+
+**等用户实测**：登录 `http://localhost:5174/admin/` 用 admin 账号，看是否收到验证码。
+成功标志是本地日志出现 `超级管理员验证码已发送至 ...`；失败会带具体 SMTP 错误码。
+
+### 另一个待验证项（重要）
+
+**生产的管理员 2FA 也没有近期验证记录** —— `send-admin-code` 最后一次成功是
+2026-10-23（status=200）。今天 notify 证明生产 SMTP 通，但那是 `NotifyService`
+发的，**不等于 `sendVerifyEmail` 这条路也通**（不同函数、不同主题，QQ 对验证码类
+邮件可能另行风控）。若要登生产后台，建议先测一次。
+
+### 顺带查明：本地其实有个 2FA 跳过开关，但没有 UI 使用它
+
+```ts
+// auth.service.ts:110
+const allowSkip = process.env.NODE_ENV !== 'production' && dto.skipVerification === true;
+```
+本地 `NODE_ENV=development` ✓、`LoginDto` 声明了 `skipVerification?: boolean` ✓、
+`ValidationPipe({whitelist:true})` 不会剥离已声明字段 ✓ —— 但 grep `frontend/src`
+与 `admin/src` 里 `skipVerification` **出现 0 次**，所以只能靠 curl 手动调用。
+如需长期方便，可考虑「开发期把验证码打到控制台日志」替代真实发信（约 3 行）。
+
+
 ## 2026-12-03 晚：GSC 提交效果核查（含我连续三次误读日志的自我更正）
 
 用户在 GSC 提交了 sitemap 并贴出 robots.txt 报告（Fetched / 1,774 bytes）。核查结论如下。
