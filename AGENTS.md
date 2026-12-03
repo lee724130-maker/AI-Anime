@@ -1,5 +1,100 @@
 # 修复日志
 
+## 2026-12-03 部署上线：批次O（三处付费路径文案 + 漫画项目删除）
+
+用户授权。上线内容 = `dfcd0e6 / ac85524 / a02d0bf / abf21e6`（外加文档提交 `7a4a4a1`）。
+**纯前端部署，backend 零改动 → 不重启 pm2**（实测 `restarts` 仍是 65、`online`、uptime 连续）。
+
+### 部署前差点漏掉的一个风险（重要）
+
+`git diff --name-only e1f77e6..HEAD -- backend/` 显示 **9 个文件改动** —— 那是 notify 模块
+（`70a17d6`），用户这次只授权部署前端，所以**只上前端、notify 不上**。
+
+但随即出现一个真问题：**删除按钮依赖 `DELETE /api/comic-studio/:id`，生产后端到底有没有这条路由？**
+
+我第一次查用了两个**都不可靠**的方法，结论是「没有」，差点因此判定不能上线：
+
+1. `grep -c 'common.Delete'` → 0。错在 Nest 编译产物的实际写法是
+   `(0, common_1.Delete)(':id')`，我搜的字面量里没有 `_1`。
+2. 用 `curl -X DELETE` 看状态码区分路由是否存在 → **无效**。该类级 `JwtAuthGuard`
+   在路由匹配之前执行，连我故意编的 `zzz-not-a-number` 都返回 401，
+   所以 401 完全不能证明路由存在。
+
+决定性证据是 Nest 自己在启动日志里打印的路由表：
+
+```
+2026-12-02 16:24:38 [info] [RouterExplorer] Mapped {/api/comic-studio/:id, DELETE} route
+产物第 166 行：    (0, common_1.Delete)(':id')
+service 里 async remove(userId 命中 = 1
+```
+
+→ 生产后端已注册该路由，删除按钮可以安全上线。**教训：判断路由存在与否，
+看 `Mapped` 日志或产物源码，不要用带 guard 的 HTTP 状态码反推。**
+
+### 部署实测
+
+切换前基线：入口 `index-DSwN_9t5.js`、`index.html 4583 B`、`sitemap 2092 B`。
+
+切换前预检（全部通过，含 4 条**负面断言**）：
+
+```
+og:image = 6        静态 canonical = 0       入口 index-*.js 数 = 1
+入口名 = index-D79T9lu8.js（与本地构建逐字一致）
+favicon 3953 / og-image 188911 / sitemap 2092（3 个 URL）/ robots 1774
+JS 「新用户说明」=1   「不设算力档位差异」=1   「确认删除」=9
+CSS cst-pcard__del = 3
+JS 「支付功能暂时未开通」= 0   「建议等正式版上线后再充值」= 0
+JS 「当前为测试阶段」= 0        「测试版说明」= 0      ← 失实/劝退文案彻底清除
+```
+
+包 `frontend-o.tar.gz` 837,691 B，SHA `a558a549f777f6c17c59bda5c18dddc89783d927d1c84f27853019ab13583eb7`
+（已 tolower 归一，远端复核一致），113 条目、反斜杠条目 0。
+
+回滚点：`/home/www/ai-anime/rollback/frontend-dist-20261203-155114.tar.gz`（839,735 B，
+已 `tar tzf` 校验可读）+ 目录 `/home/www/ai-anime/frontend/dist.old-20261203-155114`。
+
+健康检查（切换后）：
+
+```
+站点根 200    api/user/profile 401    未签名 static 403
+匿名 open-gallery 200    匿名项目列表 401    匿名 DELETE 项目 401
+sitemap 200|2092|text/xml    robots 200|1774|text/plain
+favicon 200|3953|image/x-icon    og-image 200|188911|image/jpeg
+served 入口 = assets/index-D79T9lu8.js    新入口 js 可取 200
+线上 index.html = 4583 B
+pm2 online  restarts=65（未重启）  collation 报错 0  近 300 行 ERROR 0
+磁盘 56% 剩 17G    rollback 占用 7.8M
+```
+
+### 生产站直接复验（探针打线上地址）
+
+给 `comic-delete-probe.cjs` 与 `order-copy-probe.cjs` 加了 `BASE` 环境变量覆盖后，
+直接对 `https://anime.leesystem.xyz` 跑（探针全程用桩拦截 `**/api/**`，不会真的调用生产接口）：
+
+```
+comic-delete-probe  →  31/31   （含 A15 请求序列 DELETE /api/comic-studio/901 → GET 列表）
+order-copy-probe    →  23/23   （含 A3 五条被禁短语在整页正文均为 0、A5 ant-alert-info）
+```
+
+### 本次上线对用户可见的三项变化
+
+1. **新用户弹窗**：标题「测试版说明」→「新用户说明」，删掉「支付功能暂时未开通」，
+   改为如实给出 100 积分与三档真实价格，主按钮「确认」→「开始创作」。
+2. **充值页**：删掉「建议等正式版上线后再充值」这句劝退，保留「套餐之间不设算力档位差异」
+   这一条经核实的披露；Alert 由 `warning` 改为 `info`（用户已确认接受）。
+3. **漫画工作室**：项目卡片新增删除按钮（常驻可见、默认中性灰、hover 转红），
+   确认框写明「不可恢复」与「已消耗积分不退」。
+
+### 仍未上线 / 仍未解决
+
+- **notify 模块**（`70a17d6`）：后端改动，需单独授权部署 + 重启 pm2，且要先配收件人。
+  生产 `dist/src/modules/notify` 实测不存在，符合预期。
+- **根本瓶颈是零访客**，不是转化：7 个用户、最晚注册 2026-08-25、9 月 1 日后零订单。
+  今天这三处改的是"付费路径上的自我劝退"，属于必要不充分条件。
+  **GSC 提交仍然没做（已拖一天）**，那是只有用户能做、且当前对收入影响最大的一件事。
+- `zai_api_key` 明文出现在本次会话记录中，建议轮换。
+
+
 ## 2026-12-03 批次O（收入障碍排查 + 新用户文案 + 漫画项目删除）
 
 ### 🔴 最要紧的一条：我之前用的前端类型检查命令是错的，那些「tsc 通过」都是空证据
