@@ -459,8 +459,8 @@ export default function OrderPage() {
 
       <div className="ord-notice">
         <Alert
-          message="当前为测试阶段，视频生成使用免费模型，充值后积分可正常使用但暂无额外算力加成，建议等正式版上线后再充值。"
-          type="warning"
+          message="充值只增加可用积分，套餐之间不设算力档位差异；生成模型由系统自动调度，失败时会自动尝试备用模型。"
+          type="info"
           showIcon
           closable
         />
