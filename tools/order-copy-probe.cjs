@@ -18,6 +18,7 @@
 const PW = process.env.PW || 'D:/AI-Anime/frontend/node_modules/playwright-core';
 const EXE = process.env.EXE || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const pw = require(PW);
+const BASE = process.env.BASE || 'http://localhost:5173';
 
 const PLANS = [
   { key: 'starter', name: '体验版', amount: 19.9, credits: 200, badge: '适合试用' },
@@ -56,7 +57,7 @@ async function open(b, theme) {
   }));
   pg.route('**/api/order/plans', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PLANS) }));
   pg.route('**/api/order/list', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"items":[]}' }));
-  await pg.goto('http://localhost:5173/order', { waitUntil: 'load', timeout: 60000 });
+  await pg.goto(BASE + '/order', { waitUntil: 'load', timeout: 60000 });
   await pg.waitForTimeout(2500);
   return { ctx, pg, errs };
 }

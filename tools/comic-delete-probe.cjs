@@ -12,6 +12,7 @@
 const PW = process.env.PW || 'D:/AI-Anime/frontend/node_modules/playwright-core';
 const EXE = process.env.EXE || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const pw = require(PW);
+const BASE = process.env.BASE || 'http://localhost:5173';
 
 const PROJECTS = [
   { id: 901, title: '冷巷有灯', style_mode: 'anime', panel_count: 16, status: 'draft', updated_at: '2026-12-03T09:00:00.000Z' },
@@ -49,7 +50,7 @@ async function open(b, theme) {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
-  await pg.goto('http://localhost:5173/comic-studio', { waitUntil: 'load', timeout: 60000 });
+  await pg.goto(BASE + '/comic-studio', { waitUntil: 'load', timeout: 60000 });
   await pg.waitForTimeout(2500);
   return { ctx, pg, reqs, errs };
 }
