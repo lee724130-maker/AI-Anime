@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AlipaySdk } from 'alipay-sdk';
 
@@ -31,7 +31,10 @@ export class PaymentService {
   }
 
   createPagePayUrl(orderNo: string, amount: number | string, subject: string): string {
-    if (!this.alipaySdk) throw new Error('支付宝 SDK 未配置');
+    // 2026-12-04：裸 Error 会被 Nest 转成 500「Internal server error」，用户无从得知原因。
+    // 改为 503 + 明确文案；调用方（controller.create）应在建订单前先检查 isConfigured()，
+    // 避免 SDK 未配置时留下孤儿 pending 订单。
+    if (!this.alipaySdk) throw new ServiceUnavailableException('支付功能未配置，请联系管理员');
     const notifyUrl = this.config.get('ALIPAY_NOTIFY_URL') || '';
     const returnUrl = this.config.get('ALIPAY_RETURN_URL');
     const params: any = {

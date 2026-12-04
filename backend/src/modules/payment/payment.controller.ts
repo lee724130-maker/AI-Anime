@@ -9,6 +9,7 @@ import {
   UseGuards,
   ParseIntPipe,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Public } from '../../common/decorators/public.decorator';
@@ -29,6 +30,11 @@ export class PaymentController {
   @Post('create')
   @UseGuards(JwtAuthGuard)
   async create(@Body() body: { plan: string }, @Req() req) {
+    // 2026-12-04：先检查支付可用性再建订单。原顺序是先写订单行再调 SDK，
+    // SDK 未配置时每次点击都留下一条孤儿 pending 订单（本地实测 5 条）。
+    if (!this.paymentService.isConfigured()) {
+      throw new ServiceUnavailableException('支付功能未配置，请联系管理员');
+    }
     const order = await this.orderService.create(req.user.id, body.plan, 'alipay');
     const payUrl = this.paymentService.createPagePayUrl(order.order_no, order.amount, 'AI Anime');
     return {

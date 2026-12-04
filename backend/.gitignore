@@ -1,6 +1,8 @@
 # compiled output
 /dist
 /dist_old_*
+# 临时构建目录（dist-payfix / dist-notify / dist-deploy 等，2026-12-04 泛化锚定）
+/dist-*/
 /node_modules
 /build
 
