@@ -1,5 +1,22 @@
 # 修复日志
 
+## 2026-12-04 本地支付宝凭据接入（用户授权，由我搬，零回显）
+用户担心自己搬会漏，改由我从生产读取六项 ALIPAY_* 写入本地。
+明文只在内存流转：远端脚本 stdout 经 SSH 加密信道 → 本地脚本直接写 env，**不落临时文件、不回显**。
+只打印长度/哈希前缀复核：APP_ID(16) / PRIVATE_KEY(1624) / PUBLIC_KEY(392) /
+GATEWAY(37) / NOTIFY_URL(53) / RETURN_URL(33)。
+写入 `backend/.env` 与 `.env.local`，六项逐字一致复核 PASS。
+
+重启后端：`支付宝 SDK 初始化成功`（PID 11316），三端 401/200/200。
+端到端验证 **5/5 PASS**：`POST /api/payment/create` → HTTP 201 + 真实收银台 URL
+（指向支付宝网关、含 out_trade_no），订单 26→27 产生 1 条待支付单（非孤儿），零费用。
+脚本：`%TEMP%\qwenwork\deploy1204\copy-alipay-local.py`、`verify-alipay-local.cjs`。
+
+⚠️ **不能真扫码付款**：`NOTIFY_URL` 指向生产，真付会把回调打到生产 → 触发
+`pay-order-missing` 告警且本地订单不到账。只能验证「生成收银台 URL」。
+**本地测试残留**：订单 37 `AI-1204N7WB` pending（19.9 元 / 200 积分，未付款，15 分钟后自动取消）。
+如需立即清理可手动 cancel 或等定时任务回收。
+
 ## 2026-12-04 漫画工作室生图提示词优化（人类优先）
 
 ### 用户诉求
