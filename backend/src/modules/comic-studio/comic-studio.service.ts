@@ -619,7 +619,10 @@ export class ComicStudioService {
       return { ...(prev || {}), ...c, id: c.id || `c${i + 1}`, locked: prev?.locked || false,
         blocks: prev?.blocks, sheet_url: prev?.sheet_url, prompt: c.prompt || prev?.prompt };
     });
-    p.characters_status = dto.confirm ? 'confirmed' : 'review';
+    // 2026-12-04：只有显式传 confirm 才改状态。前端「保存提示词」只改 prompt、不传 confirm，
+    // 原实现会把已 confirmed 的项目倒退回 review（保存动作不该推进/倒退流程）。
+    if (dto.confirm === true) p.characters_status = 'confirmed';
+    else if (dto.confirm === false) p.characters_status = 'review';
     await this.saveChars(p, chars);
     return this.getById(userId, id);
   }
