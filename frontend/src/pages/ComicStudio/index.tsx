@@ -8,7 +8,7 @@ import {
 import {
   PlusOutlined, ArrowLeftOutlined, ThunderboltOutlined, CheckOutlined,
   ReloadOutlined, DownloadOutlined, SwapOutlined, LockOutlined, UnlockOutlined,
-  DeleteOutlined, AppstoreOutlined,
+  DeleteOutlined, AppstoreOutlined, SyncOutlined,
 } from '@ant-design/icons';
 import api from '../../services/api';
 import './comic-studio.css';   // 本页质感改造样式（作用域 .cst-root，范围与遗留项见文件头注释）
@@ -109,6 +109,8 @@ export default function ComicStudioPage() {
   const [projectId, setProjectId] = useState<number | null>(null);
   const [project, setProject] = useState<any>(null);
   const [characters, setCharacters] = useState<any[]>([]);
+  /** 正在「按中文重新生成英文提示词」的角色 id（按钮 loading 用） */
+  const [syncingCharId, setSyncingCharId] = useState<string | null>(null);
   const [panels, setPanels] = useState<any[]>([]);
   const [outline, setOutline] = useState('');
   const [step, setStep] = useState(0);
@@ -381,6 +383,41 @@ export default function ComicStudioPage() {
       message.success(`${c.name || c.id} 的提示词已保存`);
     } catch (e: any) { message.error(e?.response?.data?.message || '保存失败'); }
     finally { setLoading(false); }
+  };
+
+  /**
+   * 按当前**中文**人设重新生成这一个角色的英文提示词（2026-12-04 用户需求）。
+   *
+   * 为什么要先 PUT 一次：中文人设（外貌/服装/配饰/标志）只是本地 state，还没落库，
+   * 后端是按库里的 characters 拼提示词的。不先存就直接调，等于拿旧中文重写，白跑一次模型。
+   *
+   * 只重写一个人 —— 不走「生成人设提示词」那个全量入口，避免把其他已经调好的英文覆盖掉。
+   */
+  const syncPromptFromChinese = async (i: number) => {
+    if (!guard()) return;
+    const c = characters[i];
+    if (!c) return;
+    const hasChinese = ['appearance', 'costume', 'accessories', 'signature'].some((k) => String(c[k] || '').trim());
+    if (!hasChinese) { message.warning('请先填写中文外貌/服装，再生成英文提示词'); return; }
+    setSyncingCharId(c.id);
+    try {
+      // 1) 先把中文人设落库（不传 confirm，不影响已确认状态）
+      await api.put(`/api/comic-studio/${projectId}/characters`, { characters });
+      // 2) 再让后端按最新中文重写这个人的英文
+      const { data } = await api.post(`/api/comic-studio/${projectId}/characters/${c.id}/prompt`);
+      setCharacters((prev) => prev.map((x) => (x.id === c.id ? { ...x, prompt: data.prompt } : x)));
+      if (data.source === 'local') {
+        message.warning(`模型暂不可用，已按本地规则拼装「${c.name || c.id}」的英文提示词，可稍后再点一次重试`);
+      } else if (data.locked) {
+        message.success(`已按中文重新生成「${c.name || c.id}」的英文提示词；该设定本已锁定，需解锁后重生成图片才会生效`);
+      } else {
+        message.success(`已按中文重新生成「${c.name || c.id}」的英文提示词`);
+      }
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || '同步失败');
+    } finally {
+      setSyncingCharId(null);
+    }
   };
 
   const confirmCharacters = async () => {
@@ -703,8 +740,13 @@ export default function ComicStudioPage() {
             <div className="cst-step">
               <div className="cst-step__bar">
                 <Button type="primary" icon={<ThunderboltOutlined />} onClick={extractCharacters}>从大纲识别人物</Button>
-                <Button icon={<ThunderboltOutlined />} onClick={genPrompts} disabled={!characters.length}>生成人设提示词</Button>
-                <span className="cst-step__hint">人物由模型识别；可增删改各项人设，服装务必逐件写清。改完外貌/服装后请重新点「生成人设提示词」，下方英文提示词也可直接微调并保存</span>
+                <Popconfirm
+                  title="重写全部角色的英文提示词？"
+                  description="会把所有角色已生成/已手改的英文提示词全部覆盖。只想同步某一个角色，用它卡片下方的「按中文重新生成」。"
+                  okText="全部重写" cancelText="取消" onConfirm={genPrompts}>
+                  <Button icon={<ThunderboltOutlined />} disabled={!characters.length}>生成人设提示词</Button>
+                </Popconfirm>
+                <span className="cst-step__hint">人物由模型识别；可增删改各项人设，服装务必逐件写清。改完某个角色的中文外貌/服装后，点它下方的「按中文重新生成」只会重写这一个人的英文；顶部「生成人设提示词」会重写全部角色</span>
               </div>
               {characters.length ? (
                 <>
@@ -718,26 +760,35 @@ export default function ComicStudioPage() {
                         </div>
                         <div className="cst-char__fields">
                           <Input size="small" addonBefore="身份" value={c.role} onChange={(e) => patchChar(i, 'role', e.target.value)} />
-                          <Input size="small" addonBefore="年龄/性别" value={`${c.age || ''} ${c.gender || ''}`} onChange={(e) => { patchChar(i, 'age', e.target.value); }} />
+                          {/* 原来是一个「年龄/性别」输入框，value 拼了 age+gender 却只写回 age，
+                              编辑一次就变成「25 女 女」。拆成两个字段，各自写各自。 */}
+                          <div className="cst-char__pair">
+                            <Input size="small" addonBefore="年龄" value={c.age} onChange={(e) => patchChar(i, 'age', e.target.value)} />
+                            <Input size="small" addonBefore="性别" value={c.gender} onChange={(e) => patchChar(i, 'gender', e.target.value)} />
+                          </div>
                           <Input size="small" addonBefore="外貌" value={c.appearance} onChange={(e) => patchChar(i, 'appearance', e.target.value)} />
                           <TextArea rows={2} placeholder="服装逐件（上衣/下装/鞋/外搭/配饰，含颜色材质）" value={c.costume} onChange={(e) => patchChar(i, 'costume', e.target.value)} />
                           <Input size="small" addonBefore="配饰" value={c.accessories} onChange={(e) => patchChar(i, 'accessories', e.target.value)} />
                           <Input size="small" addonBefore="标志" value={c.signature} onChange={(e) => patchChar(i, 'signature', e.target.value)} />
-                          {c.prompt && (
-                            <div className="cst-char__prompt-edit">
-                              <div className="cst-char__prompt-head">
-                                <span className="cst-char__prompt-label">英文设定本提示词（可直接微调）</span>
-                                <Button size="small" type="link" onClick={() => saveCharPrompt(i)}>保存提示词</Button>
-                              </div>
-                              <TextArea
-                                className="cst-char__prompt"
-                                rows={5}
-                                value={c.prompt}
-                                onChange={(e) => patchChar(i, 'prompt', e.target.value)}
-                                placeholder="英文提示词：人类外貌优先，角色特征只做服饰/配饰装饰"
-                              />
+                          <div className="cst-char__prompt-edit">
+                            <div className="cst-char__prompt-head">
+                              <span className="cst-char__prompt-label">英文设定本提示词</span>
+                              <span className="cst-char__prompt-acts">
+                                <Button size="small" type="link" icon={<SyncOutlined />} loading={syncingCharId === c.id}
+                                  title="按上面填的中文外貌/服装重新生成英文提示词，只影响这一个角色"
+                                  onClick={() => syncPromptFromChinese(i)}>按中文重新生成</Button>
+                                <Button size="small" type="link" disabled={!c.prompt} onClick={() => saveCharPrompt(i)}>保存提示词</Button>
+                              </span>
                             </div>
-                          )}
+                            <TextArea
+                              className="cst-char__prompt"
+                              rows={5}
+                              value={c.prompt}
+                              onChange={(e) => patchChar(i, 'prompt', e.target.value)}
+                              placeholder="还没有英文提示词：填好上面的中文外貌/服装后点「按中文重新生成」，也可以直接手写英文"
+                            />
+                            <span className="cst-char__prompt-hint">改了中文外貌/服装后，点「按中文重新生成」即可让英文与中文一致（只重写这一个角色，不影响其他人已调好的提示词）</span>
+                          </div>
                         </div>
                       </div>
                     ))}

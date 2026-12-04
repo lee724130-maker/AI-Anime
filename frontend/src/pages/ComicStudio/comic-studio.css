@@ -270,8 +270,14 @@
 .cst-char .cst-char__no.ant-tag { margin-inline-end: 0; padding: 1px 9px; font-size: var(--fs-xs); border-radius: 999px; background: color-mix(in srgb, var(--primary) 20%, var(--surface-3)); border-color: color-mix(in srgb, var(--primary) 44%, var(--line)); color: var(--primary); }
 .cst-char__fields { display: flex; flex-direction: column; gap: 6px; }
 .cst-char__prompt-edit { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line); }
-.cst-char__prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.cst-char__prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
 .cst-char__prompt-label { color: var(--text-muted); font-size: var(--fs-xs); }
+.cst-char__prompt-acts { display: flex; align-items: center; gap: 2px; }
+.cst-char__prompt-acts .ant-btn { height: 20px; padding: 0 4px; font-size: var(--fs-xs); }
+.cst-char__prompt-hint { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; opacity: .85; }
+/* 年龄 / 性别 两个小输入框并排（原来挤在一个 addon 里会把 age+gender 拼串） */
+.cst-char__pair { display: flex; gap: 6px; }
+.cst-char__pair .ant-input-group-wrapper { flex: 1 1 0; min-width: 0; }
 .cst-char .cst-char__prompt.ant-input { font-size: var(--fs-xs); line-height: 1.55; resize: vertical; background: var(--surface-2); }
 
 /* ---------- 步骤 2：设定本卡 ---------- */
