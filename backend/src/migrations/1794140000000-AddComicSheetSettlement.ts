@@ -12,6 +12,14 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * 本地 DB_SYNCHRONIZE=1 会自动加列；生产 DB_SYNCHRONIZE=0 靠本迁移。
  * MySQL 无 ADD COLUMN IF NOT EXISTS，只吞「字段已存在」，其余错误照常抛出。
+ *
+ * ⚠️ 上线时必须紧接着跑一次**历史数据回填**，否则老项目会被重复扣费：
+ *    旧逻辑下设定本每生成一张就实时扣过费，新逻辑若从 sheet_settled_count=0 起算，
+ *    下次进「分格脚本」会把已经付过钱的图再收一次。
+ *    回填脚本：`backfill-sheet-settled.cjs`（按 countSheetImages 同一口径统计并写入，
+ *    幂等、只补不覆盖；先加 --dry 预演再执行）。
+ *    本迁移刻意不用 SQL 解析 characters JSON —— 历史数据存在 `[...]` 与 `{characters:[...]}`
+ *    两种形态，用 JSON_TABLE 容易算错，错算成偏小=重复收费、偏大=白送，交给脚本更安全。
  */
 export class AddComicSheetSettlement1794140000000 implements MigrationInterface {
   name = 'AddComicSheetSettlement1794140000000';

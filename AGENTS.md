@@ -53,6 +53,48 @@
 - 结算张数按**项目内所有人物**统计（不按是否出现在分格里筛），避免「脚本删掉角色 → 白拿设定本」。
 - LLM 现状：阿里云 `qwen3.8-max-0902` 仍 403（额度问题），实际由兜底 provider 出结果，分格脚本可正常生成。
 
+### 追加（用户拍板后补的两件事）
+
+**1) 进入「分格脚本」前加确认弹窗**
+用户要求：结算后不该悄悄扣，必须让用户明确知道「一旦进下一步，再改图就要花钱」。
+- `backend/.../comic-studio.service.ts` `estimate()` 增返回
+  `sheet_images / sheet_settled / sheet_pending_images / sheet_pending_credits`
+  （前端不自己算张数，避免和后端口径漂移；真正扣费仍只在 `settleSheetCredits`）。
+- `frontend/.../index.tsx` 新增 `goScript()`：先拉 estimate，再 `Modal.confirm` 展示
+  「本次结算 N 张 = X 积分」，并写明「再回来增补会再扣、已结算的图删掉不退」，
+  **取消 → 留在设定本页，确认 → setStep(3)**。原按钮 `onClick={() => setStep(3)}` 换成 `goScript`。
+- 文案刻意写成「新增的图片会再次扣」而不是「改图就扣」——同一块换图张数不变时实际不扣，
+  写死「改就扣」会变成假话，反而更容易引发投诉。
+- 样式：`.cst-confirm`（Modal.confirm 挂在 body，不能用 `.cst-root` 作用域）。
+
+**2) 历史数据回填（上线必做，否则老项目被二次收费）**
+旧逻辑下设定本每生成一张就实时扣 5 积分；新逻辑若从 `sheet_settled_count=0` 起算，
+下次进分格脚本会把**已经付过钱**的图再收一次。
+- 脚本：`backfill-sheet-settled.cjs`（本地版/生产版各一份，按 `countSheetImages` 同一口径统计，
+  幂等、只补不覆盖，先 `--dry` 预演）。
+- 刻意**不写进迁移 SQL**：历史 `characters` 有 `[...]` 与 `{characters:[...]}` 两种形态，
+  用 JSON_TABLE 容易算错（算小=重复收费、算大=白送），交给脚本更安全。迁移文件头已写警告。
+- 本地实测：项目 24 已结算 0 → 8，estimate 的 `sheet_pending_credits` 由 40 变 0。
+
+### 生产部署（2026-12-04 18:18，用户授权）
+顺序刻意做成「先加列 + 回填，再切代码」——老代码不读新列，切代码时没有未回填的窗口期。
+- 包：`backend-sheet.tar.gz` sha256 `45bc186d…`（441 文件，**嵌套 `dist/src`** 布局）、
+  `frontend-dist.tar.gz` sha256 `fe2dbef9…`
+- 备份：`rollback/20261204-181841/{db.sql.gz, backend-dist.tar.gz, frontend-dist.tar.gz}`
+- ALTER 加两列 → 回填（**生产 `comic_projects` 当时是 0 行**，回填空跑，无二次收费风险）
+- 切 dist → `pm2 restart`：restarts 73→74，`api=401 comic-studio=401 open-gallery=200`，
+  `bootstrap=1 CannotFind=0 errlog ERROR=0`，`支付宝 SDK 初始化成功`(18:18:46)
+- 前端覆盖式发布：入口 `index-D79T9lu8.js` → `index-23UBJyW9.js`，线上 index 已同步、新 JS 200，
+  `google*.html` 校验文件保留（覆盖而非整目录替换，就是为了不丢它）
+
+### ⚠️ 顺带查出一个既有隐患（未改，待用户决定）
+生产 `backend/.env` 与 `.env.local` **都没有 `DB_SYNCHRONIZE`**，按 `app.module.ts:137`
+的默认值 `'1'`，**生产当前是 `synchronize = true`**——与代码注释里「生产显式写 0」的说法不符。
+意味着 TypeORM 每次启动都会按实体反向改表，**实体里没有的列会被删掉**（09-22 已踩过）。
+本次两列因此是「手动 ALTER + 启动时 synchronize 复核通过」，行为上安全；
+但建议后续显式加 `DB_SYNCHRONIZE=0` 并改用迁移管结构（本次迁移文件已备好）。
+
+
 
 ## 2026-12-04 漫画工作室「人设提示词」支持手改 + 保存（用户需求）
 

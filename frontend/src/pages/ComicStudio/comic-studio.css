@@ -396,3 +396,8 @@
   .cst-pickgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .cst-step__acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* 进入「分格脚本」前的结算确认弹窗（Modal.confirm 挂在 body 上，不能用 .cst-root 作用域） */
+.cst-confirm p { margin: 0 0 8px; line-height: 1.75; }
+.cst-confirm p:last-child { margin-bottom: 0; color: var(--text-muted); }
+
