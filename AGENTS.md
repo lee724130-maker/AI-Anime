@@ -1,5 +1,29 @@
 # 修复日志
 
+## 2026-12-04 漫画工作室「人设提示词」支持手改 + 保存（用户需求）
+
+### 问题
+步骤 1 的英文人设提示词 `c.prompt` 原来是只读 `Alert`，LLM 生成不理想时用户无法手动救场；
+改完 appearance/costume 若不重新生成，prompt 也不会同步。
+
+### 改动
+- `frontend/src/pages/ComicStudio/index.tsx`
+  - 只读 `Alert` → 可编辑 `TextArea`（5 行，onChange 走 `patchChar(i,'prompt',...)`）
+  - 新增「保存提示词」按钮 → `saveCharPrompt(i)` 调 `PUT /api/comic-studio/:id/characters`
+  - 步骤 1 顶部 hint 补一句：改完外貌/服装需重新点「生成人设提示词」，下方提示词可直接微调
+- `frontend/src/pages/ComicStudio/comic-studio.css`
+  - 旧 `.cst-char__prompt.ant-alert` 规则已失效，改为 `.cst-char__prompt-edit` 编辑区样式
+- `backend/src/modules/comic-studio/comic-studio.service.ts`（顺带修一个语义 bug）
+  - `saveCharacters` 原来 `p.characters_status = dto.confirm ? 'confirmed' : 'review'`，
+    不传 confirm 会把**已确认项目倒退回 review**。改为：`confirm===true` 才 confirmed，
+    `confirm===false` 才 review，**不传则保持原状态**。
+
+### 验证
+- 前端 `tsc --noEmit -p tsconfig.app.json` EXIT=0；后端 `tsc` EXIT=0
+- 端到端 3/3 PASS（项目 10，状态 confirmed）：PUT 200 / prompt 落库 / **状态不倒退**
+- 测试 marker 已还原，未留垃圾数据；三端 401/200/200，后端 `支付宝 SDK 初始化成功`
+- 探针：`%TEMP%\qwenwork\deploy1204\verify-save-prompt.cjs`、`restore-test-prompt.cjs`
+
 ## 2026-12-04 本地支付宝凭据接入（用户授权，由我搬，零回显）
 用户担心自己搬会漏，改由我从生产读取六项 ALIPAY_* 写入本地。
 明文只在内存流转：远端脚本 stdout 经 SSH 加密信道 → 本地脚本直接写 env，**不落临时文件、不回显**。
