@@ -269,8 +269,10 @@
 .cst-char__head { display: flex; align-items: center; gap: var(--sp-2); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line); }
 .cst-char .cst-char__no.ant-tag { margin-inline-end: 0; padding: 1px 9px; font-size: var(--fs-xs); border-radius: 999px; background: color-mix(in srgb, var(--primary) 20%, var(--surface-3)); border-color: color-mix(in srgb, var(--primary) 44%, var(--line)); color: var(--primary); }
 .cst-char__fields { display: flex; flex-direction: column; gap: 6px; }
-.cst-char .cst-char__prompt.ant-alert { border-radius: var(--r-sm); font-size: var(--fs-xs); }
+.cst-char__prompt-edit { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.cst-char__prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .cst-char__prompt-label { color: var(--text-muted); font-size: var(--fs-xs); }
+.cst-char .cst-char__prompt.ant-input { font-size: var(--fs-xs); line-height: 1.55; resize: vertical; background: var(--surface-2); }
 
 /* ---------- 步骤 2：设定本卡 ---------- */
 .cst-sheetgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--sp-3); }
