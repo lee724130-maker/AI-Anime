@@ -369,6 +369,20 @@ export default function ComicStudioPage() {
     setCharacters((prev) => prev.map((c, idx) => (idx === i ? { ...c, [key]: value } : c)));
   };
 
+  /** 只保存手改的英文提示词，不推进步骤；后端 saveCharacters 已接受 prompt 字段 */
+  const saveCharPrompt = async (i: number) => {
+    if (!guard()) return;
+    const c = characters[i];
+    if (!c?.prompt?.trim()) { message.warning('提示词为空，先填内容'); return; }
+    setLoading(true);
+    try {
+      const { data } = await api.put(`/api/comic-studio/${projectId}/characters`, { characters });
+      applyProject(data);
+      message.success(`${c.name || c.id} 的提示词已保存`);
+    } catch (e: any) { message.error(e?.response?.data?.message || '保存失败'); }
+    finally { setLoading(false); }
+  };
+
   const confirmCharacters = async () => {
     if (!guard()) return;
     if (!characters.length) { message.warning('请先识别人物'); return; }
@@ -652,7 +666,7 @@ export default function ComicStudioPage() {
               <div className="cst-step__bar">
                 <Button type="primary" icon={<ThunderboltOutlined />} onClick={extractCharacters}>从大纲识别人物</Button>
                 <Button icon={<ThunderboltOutlined />} onClick={genPrompts} disabled={!characters.length}>生成人设提示词</Button>
-                <span className="cst-step__hint">人物由模型识别；可增删改各项人设，服装务必逐件写清</span>
+                <span className="cst-step__hint">人物由模型识别；可增删改各项人设，服装务必逐件写清。改完外貌/服装后请重新点「生成人设提示词」，下方英文提示词也可直接微调并保存</span>
               </div>
               {characters.length ? (
                 <>
@@ -671,7 +685,21 @@ export default function ComicStudioPage() {
                           <TextArea rows={2} placeholder="服装逐件（上衣/下装/鞋/外搭/配饰，含颜色材质）" value={c.costume} onChange={(e) => patchChar(i, 'costume', e.target.value)} />
                           <Input size="small" addonBefore="配饰" value={c.accessories} onChange={(e) => patchChar(i, 'accessories', e.target.value)} />
                           <Input size="small" addonBefore="标志" value={c.signature} onChange={(e) => patchChar(i, 'signature', e.target.value)} />
-                          {c.prompt && <Alert className="cst-char__prompt" type="success" message={<span><span className="cst-char__prompt-label">英文设定本提示词：</span>{c.prompt}</span>} />}
+                          {c.prompt && (
+                            <div className="cst-char__prompt-edit">
+                              <div className="cst-char__prompt-head">
+                                <span className="cst-char__prompt-label">英文设定本提示词（可直接微调）</span>
+                                <Button size="small" type="link" onClick={() => saveCharPrompt(i)}>保存提示词</Button>
+                              </div>
+                              <TextArea
+                                className="cst-char__prompt"
+                                rows={5}
+                                value={c.prompt}
+                                onChange={(e) => patchChar(i, 'prompt', e.target.value)}
+                                placeholder="英文提示词：人类外貌优先，角色特征只做服饰/配饰装饰"
+                              />
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}
