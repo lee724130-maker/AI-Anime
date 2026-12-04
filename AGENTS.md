@@ -1,5 +1,59 @@
 # 修复日志
 
+## 2026-12-04 设定本图片可删除 + 生图「延迟计费」（用户需求）
+
+### 用户诉求
+1. 角色设定本里生成出来的图，效果不好要能**直接删掉**（不想为了换一张而重新生成耗额度）。
+2. 设定本里**无论重生成多少张都不扣积分**，等用户满意、**进入下一步「分格脚本」时**才扣。
+3. 扣费**按当前保留并拿来使用的张数**算，不按生成张数算。
+
+### 设计（为什么这样切）
+- 设定本是「反复试错」环节，实时扣费会让试错成本不可控 → 改为**生成不扣、结算一次**。
+- 结算点选在 `generateScript`（点「生成分格脚本」）而不是前端 `setStep(3)`：
+  `setStep` 只是本地状态、刷新即失效，挂在那里可以被绕过；且 LLM 失败时不该扣钱。
+- 幂等靠项目表 `sheet_settled_count`（已结算张数）：只对 `当前张数 - 已结算张数` 补差扣费，
+  重复点「生成分格脚本」不重复扣；**用户删图不回退该值**，否则可「结算 4 张 → 删光 → 再重生成 4 张」无限白嫖。
+- 素材库/大资产「应用即成品」的图（`source='library'`）0 次生成、0 成本，**不计入结算张数**。
+
+### 改动
+- `backend/src/modules/generate/generate.service.ts`
+  - `launchI2ITask()`：`source === 'comic_sheet'` 时**跳过 charge**，`credit_cost` 记 0。
+    `credit_cost=0` 同时让 `runImageToImage` 失败分支不会去退一笔从未扣过的款（该分支判据是 `credit_cost > 0`）。
+  - 失败日志文案区分「已退款 / 无需退款（延迟计费）」。
+- `backend/src/modules/comic-studio/comic-project.entity.ts`
+  - 新增 `sheet_settled_count`（已结算张数，幂等标记）、`sheet_settled_credits`（累计已结算积分，展示口径）。
+- `backend/src/migrations/1794140000000-AddComicSheetSettlement.ts`（新增）
+  - 生产 `DB_SYNCHRONIZE=0` 靠它加列；本地 `DB_SYNCHRONIZE=1` 重启已自动加列（实测两列均存在）。
+- `backend/src/modules/comic-studio/comic-studio.service.ts`
+  - 新增 `countSheetImages()` / `previewSheetSettlement()` / `settleSheetCredits()`。
+  - `generateScript()`：先 `preview` 查余额（不够直接报「还差多少」，**不白跑一次 LLM**）→ LLM 成功产出后
+    才 `settle` 结算 → 返回值多带 `sheet_settlement: { total, settled, delta, per, cost, charged, balance }`。
+  - `setBlockReference()` 的 `clear` 分支升级为「删除」：
+    - 允许在**已锁定**状态下删除（原 guard 加了 `&& !dto.clear`）；
+    - 删的是必选块且角色已锁定时**自动解锁**（否则会出现「已锁定但拼版不存在」，既拼不出也改不动）；
+    - 返回 `{ cleared: true, unlocked }`。
+- `backend/src/modules/comic-studio/comic-studio.module.ts`：imports `CreditsModule`。
+- `frontend/src/pages/ComicStudio/index.tsx`
+  - 块操作区：`{b.reference_image && ...}` → `{img && ...}`，**生成图也能删**；「移除」改「删除」+ `Popconfirm` 二次确认。
+  - `genScript` 成功提示带上结算结果（「设定本保留 N 张已结算 X 积分」/「此前已结算，本次不再扣费」）。
+  - 步骤 2 指南条、弹窗说明、按钮 tooltip、重生成 toast 全部改成延迟计费口径。
+
+### 验证（探针 14/14 PASS）
+`%TEMP%\qwenwork\deploy1204\probe-deferred-billing.cjs`（自建临时项目 26，跑完清理）
+- T1 设定本生成不扣积分：`POST /sheets/generate` → 201，余额 1020→1020 不变；
+  任务 `source=comic_sheet`、`credit_cost=0`；模型真出图成功（`i2i_108_*.png`）
+- T2 按保留张数结算：4 张（3 生成 + 1 素材库图**不计**）→ `charged=20`，余额 1020→1000，`sheet_settled_count=4`
+- T3 幂等：再点「生成分格脚本」→ `charged=0`、`delta=0`，余额不变
+- T4 补差：结算后再补 1 张 → `delta=1`、`charged=5`，余额 1000→995
+- T5 删除 + 自动解锁：锁定后删必选块 → `{cleared:true, unlocked:true}`，块回 `pending` 且 `locked=false`
+- 清理：临时项目行 / 探针任务行 / 探针图片 `i2i_108_*.png` 已删；用户 16 积分已还原到探针前基线 1045
+
+### 已知口径（如需改再议）
+- 结算**只增不减**：结算后删图不退差；同一块「重生成换图」不额外收费（算已付费的槽位）。
+- 结算张数按**项目内所有人物**统计（不按是否出现在分格里筛），避免「脚本删掉角色 → 白拿设定本」。
+- LLM 现状：阿里云 `qwen3.8-max-0902` 仍 403（额度问题），实际由兜底 provider 出结果，分格脚本可正常生成。
+
+
 ## 2026-12-04 漫画工作室「人设提示词」支持手改 + 保存（用户需求）
 
 ### 问题
