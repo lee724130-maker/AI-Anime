@@ -355,10 +355,20 @@ export class GenerateService implements OnModuleDestroy {
     meta?: { comicProjectId: number; group?: string; pageNo?: number; characterId?: string; block?: string },
   ): Promise<number> {
     const model = normalized.model;
-    const creditCost = await this.estimateCreditCost({ type: 'image', num_images: 1, image_size: normalized.image_size });
-    const charged = await this.creditsService.charge(userId, creditCost);
-    if (!charged) {
-      throw new BadRequestException(`积分不足，本次生成需要 ${creditCost} 积分，请稍后再试`);
+    // 2026-12-04 延迟计费（仅角色设定本 comic_sheet）：
+    // 设定本是「反复试错」的环节，用户会对同一块重生成很多次、再把不满意的删掉。
+    // 若每次生成都实时扣费，试错成本不可控。因此这里**不扣积分**，把 credit_cost 记 0，
+    // 由 ComicStudioService.settleSheetCredits() 在用户进入「分格脚本」时按**最终保留的张数**一次性结算。
+    // 注意：credit_cost=0 同时保证了 runImageToImage 失败分支不会去退一笔从未扣过的款。
+    const deferredBilling = source === 'comic_sheet';
+    const creditCost = deferredBilling
+      ? 0
+      : await this.estimateCreditCost({ type: 'image', num_images: 1, image_size: normalized.image_size });
+    if (!deferredBilling) {
+      const charged = await this.creditsService.charge(userId, creditCost);
+      if (!charged) {
+        throw new BadRequestException(`积分不足，本次生成需要 ${creditCost} 积分，请稍后再试`);
+      }
     }
 
     const task = await this.taskRepo.save({
@@ -432,7 +442,8 @@ export class GenerateService implements OnModuleDestroy {
         task.credits_charged = true;
       }
       await this.finalizeTask(task);
-      this.logger.warn(`任务 ${task.id} 图片生图片失败，已退款: ${err.message}`);
+      // 设定本块 credit_cost=0（延迟计费），失败时无需退款；其余来源照旧退已扣的钱。
+      this.logger.warn(`任务 ${task.id} 图片生图片失败，${task.credit_cost > 0 ? '已退款' : '无需退款（延迟计费/零费用）'}: ${err.message}`);
     }
   }
 

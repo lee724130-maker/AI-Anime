@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button, Steps, Form, Input, InputNumber, Select, Space, Typography,
   Table, Tag, Alert, Progress, Row, Col, Image, Divider, Tooltip, message, Empty, Spin,
-  Modal, Tabs,
+  Modal, Tabs, Popconfirm,
 } from 'antd';
 import {
   PlusOutlined, ArrowLeftOutlined, ThunderboltOutlined, CheckOutlined,
@@ -417,7 +417,7 @@ export default function ComicStudioPage() {
     if (!guard()) return;
     try {
       await api.post(`/api/comic-studio/${projectId}/sheets/generate`, { characterId, blocks: [block] });
-      message.success(`「${BLOCK_LABELS[block] || block}」已提交生成（生成会消耗积分，完成后自动拼版）`);
+      message.success(`「${BLOCK_LABELS[block] || block}」已提交生成（设定本生成不扣积分，进入分格脚本时按最终保留张数统一结算）`);
       setStep(2);
     } catch (e: any) { message.error(e?.response?.data?.message || '重生成失败'); }
   };
@@ -432,13 +432,16 @@ export default function ComicStudioPage() {
     } catch (e: any) { message.error(e?.response?.data?.message || '应用失败'); }
   };
 
+  /** 删除某块的图：效果不好就删掉，恢复「待生成」。设定本生图是延迟计费，删除不扣费也不退款。 */
   const clearReference = async (characterId: string, block: string) => {
     if (!guard()) return;
     try {
-      await api.put(`/api/comic-studio/${projectId}/sheets/block-reference`, { characterId, block, clear: true });
-      message.success(`已移除「${BLOCK_LABELS[block] || block}」的图像，恢复待生成`);
+      const { data } = await api.put(`/api/comic-studio/${projectId}/sheets/block-reference`, { characterId, block, clear: true });
+      message.success(data?.unlocked
+        ? `已删除「${BLOCK_LABELS[block] || block}」的图并解锁该设定本，重新生成后可再次锁定`
+        : `已删除「${BLOCK_LABELS[block] || block}」的图，该块恢复待生成`);
       if (projectId) await openProject(projectId);
-    } catch (e: any) { message.error(e?.response?.data?.message || '移除失败'); }
+    } catch (e: any) { message.error(e?.response?.data?.message || '删除失败'); }
   };
 
   const toggleLock = async (characterId: string, locked: boolean) => {
@@ -463,7 +466,11 @@ export default function ComicStudioPage() {
       });
       setPanels(data.spec?.panels || []);
       setProject(data);
-      message.success(`已生成 ${data.spec?.panels?.length || 0} 格分镜脚本`);
+      const s: any = data.sheet_settlement;
+      const settleTip = s?.charged
+        ? `，设定本保留 ${s.total} 张已结算 ${s.charged} 积分`
+        : (s?.total ? `，设定本 ${s.total} 张此前已结算，本次不再扣费` : '');
+      message.success(`已生成 ${data.spec?.panels?.length || 0} 格分镜脚本${settleTip}`);
     } catch (e: any) { message.error(e?.response?.data?.message || '分格脚本生成失败'); }
     finally { setLoading(false); }
   };
@@ -724,6 +731,8 @@ export default function ComicStudioPage() {
                 </summary>
                 <div className="cst-guide__body">
                   必选 4 块：正面头像 / 三视图 / 表情组 / 局部特写——这 4 块齐了就能自动拼版、锁定并进入下一步。可选 3 块：人物服装 / 姿势 / 造型，不默认生成、不阻塞流程，需要时在详情弹窗里单独生成，生成后会自动拼进设定本。「应用大资产」可把大资产库/开源图鉴的图直接作为该块成品（0 生图 0 积分）。
+                  <br />
+                  <strong>积分规则（延迟计费）</strong>：设定本里无论重生成多少次都不扣积分，效果不好的图直接删掉即可；等进入「分格脚本」那一步，才按<strong>当时保留并拿来使用</strong>的图片张数一次性结算（不是按生成张数）。素材库/大资产应用的图 0 成本，不计入结算张数。
                 </div>
               </details>
               <div className="cst-sheetgrid">
@@ -776,7 +785,7 @@ export default function ComicStudioPage() {
             <div className="cst-step">
               <div className="cst-step__bar">
                 <Button type="primary" icon={<ThunderboltOutlined />} onClick={genScript}>生成分格脚本</Button>
-                <span className="cst-step__hint">每格必须指定出场人物；该人物的设定本会自动作为生图参考图</span>
+                <span className="cst-step__hint">每格必须指定出场人物；该人物的设定本会自动作为生图参考图。点此按钮时会把设定本当前保留的图片一次性结算积分。</span>
               </div>
               {panels.length ? (
                 <>
@@ -1032,7 +1041,7 @@ function CharacterDetailModal(props: {
               ? <Image className="cst-digest__sheet" alt="设定本拼版" src={getUrl(c.sheet_url)} width={72} height={72} preview={false} />
               : <div className="cst-ph cst-ph--72">拼版待齐</div>}
             <div className="cst-digest__main">
-              <span className="cst-digest__text">4 个必选块齐了即自动拼版并解锁「锁定」。可选块不默认生成：点每块的「生成」单独生成，失败块用「重试生成」，生成后自动拼进设定本；已锁定后仍可重试可选块，必选块需先解锁。「应用大资产」的图片直接作为成品，0 生图 0 积分。</span>
+              <span className="cst-digest__text">4 个必选块齐了即自动拼版并解锁「锁定」。可选块不默认生成：点每块的「生成」单独生成，失败块用「重试生成」，生成后自动拼进设定本；已锁定后仍可重试可选块，必选块需先解锁。「应用大资产」的图片直接作为成品，0 生图 0 积分。设定本生成不实时扣积分：可以随便重生成、效果不好的图直接「删除」，等进入「分格脚本」时按当时保留的张数一次性结算。</span>
               <div className="cst-digest__acts">
                 <Button size="small" icon={<ReloadOutlined />} disabled={c.locked} onClick={() => onGenSheet(c.id)}>补生成必选块</Button>
                 <Button size="small" icon={c.locked ? <UnlockOutlined /> : <LockOutlined />} disabled={!c.sheet_url}
@@ -1071,14 +1080,19 @@ function CharacterDetailModal(props: {
                         onClick={() => onPick(c.id, key, BLOCK_REF_TAG[key] || 'open')}>应用大资产</Button>
                       <Button size="small" type="link"
                         disabled={!canEdit || st === 'processing'} danger={st === 'failed'}
-                        title={canEdit ? '生成会调用模型并消耗积分' : '请先解锁后再重生成必选块'}
+                        title={canEdit ? '设定本生成不实时扣积分，进入「分格脚本」时按最终保留张数统一结算' : '请先解锁后再重生成必选块'}
                         icon={st === 'completed' || st === 'processing' ? <ReloadOutlined /> : <ThunderboltOutlined />}
                         onClick={() => onRegen(c.id, key)}>
                         {st === 'failed' ? '重试生成' : st === 'processing' ? '生成中…' : b.url ? '重生成' : '生成'}
                       </Button>
-                      {b.reference_image && (
-                        <Button size="small" type="link" danger disabled={!canEdit}
-                          icon={<DeleteOutlined />} onClick={() => onClear(c.id, key)}>移除</Button>
+                      {img && (
+                        <Popconfirm
+                          title="删除这张图？"
+                          description="该块会恢复「待生成」，需重新生成才能再次拼版。设定本生图不实时扣费，删除不扣费也不退款；若设定本已锁定会自动解锁。"
+                          okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+                          onConfirm={() => onClear(c.id, key)}>
+                          <Button size="small" type="link" danger icon={<DeleteOutlined />}>删除</Button>
+                        </Popconfirm>
                       )}
                     </div>
                   </div>

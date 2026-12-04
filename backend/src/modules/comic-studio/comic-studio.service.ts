@@ -7,6 +7,7 @@ import { Character } from '../character/character.entity';
 import { GlobalAsset } from '../global-asset/global-asset.entity';
 import { PromptTemplate } from '../admin/prompt-template.entity';
 import { GenerateService } from '../generate/generate.service';
+import { CreditsService } from '../credits/credits.service';
 import { AIServiceUtil, AGNES_IMAGE_MODELS, AGNES_IMAGE_RATIOS } from '../../utils/ai-service.util';
 import { resolveSafeStaticPath, assertSafeRemoteUrl, downloadToFile } from '../../common/utils/safe-download.util';
 import axios from 'axios';
@@ -194,6 +195,7 @@ export class ComicStudioService {
     @InjectRepository(GlobalAsset) private readonly assetRepo: Repository<GlobalAsset>,
     @InjectRepository(PromptTemplate) private readonly templateRepo: Repository<PromptTemplate>,
     private readonly generateService: GenerateService,
+    private readonly creditsService: CreditsService,
     private readonly aiService: AIServiceUtil,
   ) {}
 
@@ -767,12 +769,17 @@ export class ComicStudioService {
     const chars = this.parseChars(p);
     const c = chars.find((x) => x.id === dto.characterId);
     if (!c) throw new NotFoundException('人物不存在');
-    if (c.locked && !OPTIONAL_BLOCK_KEYS.includes(dto.block)) throw new BadRequestException('该设定本已锁定，修改必选块前请先解锁');
+    // 删除（clear）不受「已锁定」限制：图效果不好就该能删掉，删了再自动解锁（见下方 clear 分支）
+    if (c.locked && !OPTIONAL_BLOCK_KEYS.includes(dto.block) && !dto.clear) throw new BadRequestException('该设定本已锁定，修改必选块前请先解锁');
     if (!SHEET_BLOCKS.some((b) => b.key === dto.block)) throw new BadRequestException('未知的设定本区块');
     this.ensureBlocks(c);
     const item = c.blocks!.find((x) => x.key === dto.block)!;
 
-    // 移除已应用图片：该块恢复「待生成」，旧拼版作废
+    // 删除已生成/已应用的图：该块恢复「待生成」，旧拼版作废。
+    // 2026-12-04 延迟计费：设定本生图时本来就没扣积分，所以删除**既不扣费也不退款**；
+    // 已结算过的张数也不回退（否则可「结算后删光再重生成」无限白嫖）。
+    // 若删的是已锁定角色的必选块，自动解锁 —— 否则会出现「已锁定但拼版不存在」的不一致状态，
+    // 既拼不出设定本、又因 locked=true 改不动必选块。
     if (dto.clear) {
       item.reference_image = undefined;
       item.reference_asset_id = undefined;
@@ -783,8 +790,14 @@ export class ComicStudioService {
       item.task_id = undefined;
       item.error_msg = undefined;
       c.sheet_url = undefined;
+      let unlocked = false;
+      if (c.locked && REQUIRED_BLOCK_KEYS.includes(dto.block)) {
+        c.locked = false;
+        unlocked = true;
+        p.sheet_status = 'generating';
+      }
       await this.saveChars(p, chars);
-      return { characterId: c.id, block: dto.block, cleared: true };
+      return { characterId: c.id, block: dto.block, cleared: true, unlocked };
     }
 
     let referenceImage = String(dto.referenceImage || '').trim();
@@ -885,12 +898,69 @@ export class ComicStudioService {
 
   // ---------- 阶段 3：分格脚本与逐页剧情图 ----------
 
+  // ===== 设定本延迟计费（2026-12-04）=====
+  // 规则：设定本生图（source=comic_sheet）**不实时扣积分**，用户可以无限次重生成、
+  // 也可以把不满意的图删掉；等进入「分格脚本」这一步时，才按**当前保留并拿来使用**的
+  // 张数一次性结算。扣费张数不等于生成张数，生成 20 张最后留 4 张就只算 4 张。
+
+  /** 统计「当前保留并拿来使用」的设定本图片：有成品图 + 已完成 + 非素材库直接应用。
+   *  素材库/大资产应用的图 0 次生成、0 成本，不该算钱（与「应用即成品」语义一致）。 */
+  private countSheetImages(chars: ComicCharacter[]): number {
+    let n = 0;
+    for (const c of chars) {
+      for (const b of (c.blocks || [])) {
+        if (b?.url && b.status === 'completed' && b.source !== 'library') n++;
+      }
+    }
+    return n;
+  }
+
+  /** 结算预览：不扣费、不写库。generateScript 用它先在调 LLM 之前判断余额，避免白跑一次模型。 */
+  private async previewSheetSettlement(userId: number, p: ComicProject, chars: ComicCharacter[]) {
+    const total = this.countSheetImages(chars);
+    const settled = Number(p.sheet_settled_count || 0);
+    const delta = Math.max(0, total - settled);
+    const per = await this.generateService.quoteImageCost(p.image_size);
+    const balance = await this.userCredits(userId);
+    return { total, settled, delta, per, cost: per * delta, balance };
+  }
+
+  /** 真正结算：只对「超出已结算张数」的部分扣费，所以重复进入分格脚本不会重复扣钱。
+   *  用户删图不回退 sheet_settled_count —— 否则可以「结算 4 张 → 删光 → 再重生成 4 张」无限白嫖。 */
+  private async settleSheetCredits(userId: number, p: ComicProject, chars: ComicCharacter[]) {
+    const pre = await this.previewSheetSettlement(userId, p, chars);
+    if (pre.delta <= 0) return { ...pre, charged: 0 };
+    const ok = await this.creditsService.charge(userId, pre.cost);
+    if (!ok) {
+      throw new BadRequestException(
+        `设定本共 ${pre.total} 张图片需结算 ${pre.cost} 积分（已结算 ${pre.settled} 张，本次新增 ${pre.delta} 张），`
+        + `当前余额 ${pre.balance}，还差 ${Math.max(0, pre.cost - pre.balance)}，请先充值后再生成分格脚本`,
+      );
+    }
+    p.sheet_settled_count = pre.total;
+    p.sheet_settled_credits = (p.sheet_settled_credits || 0) + pre.cost;
+    p.total_credits = (p.total_credits || 0) + pre.cost;
+    await this.repo.save(p);
+    this.logger.log(
+      `[设定本结算] 项目 ${p.id} 用户 ${userId} 保留 ${pre.total} 张（本次新增 ${pre.delta} 张，单张 ${pre.per}）扣 ${pre.cost} 积分`,
+    );
+    return { ...pre, charged: pre.cost };
+  }
+
   async generateScript(userId: number, id: number, dto: { page_count?: number }) {
     const p = await this.owned(userId, id);
     if (p.status === 'generating') throw new BadRequestException('生成中不能重出脚本');
     if (!p.outline?.trim()) throw new BadRequestException('请先生成并确认剧情大纲');
     const chars = this.parseChars(p);
     if (!chars.length) throw new BadRequestException('请先识别并确认人物');
+    // 延迟计费预检：余额不够就别浪费一次 LLM 调用（结算放在脚本真正产出之后）
+    const preview = await this.previewSheetSettlement(userId, p, chars);
+    if (preview.cost > 0 && preview.balance < preview.cost) {
+      throw new BadRequestException(
+        `设定本共 ${preview.total} 张图片需结算 ${preview.cost} 积分（单张 ${preview.per}），`
+        + `当前余额 ${preview.balance}，还差 ${preview.cost - preview.balance}，请先充值`,
+      );
+    }
     const pageCount = Math.max(4, Math.min(24, Number(dto.page_count) || p.page_count || 16));
     const tpl = await this.template(TPL.script, DEFAULT_SCRIPT_TEMPLATE);
     const prompt = tpl
@@ -918,10 +988,13 @@ export class ComicStudioService {
         status: 'pending',
       };
     });
+    // 脚本已成功产出 → 到这里才结算设定本图片（LLM 调用失败则不扣任何积分）
+    const settlement = await this.settleSheetCredits(userId, p, chars);
     p.page_count = panels.length;
     p.status = 'script_review';
     await this.saveSpec(p, { version: 2, panels });
-    return this.getById(userId, id);
+    const res = await this.getById(userId, id);
+    return { ...res, sheet_settlement: settlement };
   }
 
   async savePanels(userId: number, id: number, dto: { panels: ComicPanel[] }) {

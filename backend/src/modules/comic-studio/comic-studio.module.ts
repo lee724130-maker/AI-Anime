@@ -8,12 +8,14 @@ import { PromptTemplate } from '../admin/prompt-template.entity';
 import { ComicStudioService } from './comic-studio.service';
 import { ComicStudioController } from './comic-studio.controller';
 import { GenerateModule } from '../generate/generate.module';
+import { CreditsModule } from '../credits/credits.module';
 import { UtilsModule } from '../../utils/utils.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([ComicProject, GenerationTask, Character, GlobalAsset, PromptTemplate]),
     GenerateModule,
+    CreditsModule,
     UtilsModule,
   ],
   controllers: [ComicStudioController],

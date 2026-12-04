@@ -88,6 +88,16 @@ export class ComicProject {
   @Column({ name: 'total_credits', default: 0 })
   total_credits: number;
 
+  /** 延迟计费幂等标记（2026-12-04）：设定本图片已结算过多少张。
+   *  设定本生成本身不扣积分，进入「分格脚本」时按**当前保留且已完成**的图片张数结算，
+   *  只对超出该数值的部分补差扣费；用户删图不回退该值（防「结算后反复白嫖重生成」）。 */
+  @Column({ name: 'sheet_settled_count', type: 'int', default: 0 })
+  sheet_settled_count: number;
+
+  /** 设定本累计已结算积分（仅用于展示口径，真实余额以 users.credits 为准） */
+  @Column({ name: 'sheet_settled_credits', type: 'int', default: 0 })
+  sheet_settled_credits: number;
+
   @Column({ name: 'export_url', length: 500, nullable: true })
   export_url: string;
 
