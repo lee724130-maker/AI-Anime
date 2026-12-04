@@ -1,5 +1,72 @@
 # 修复日志
 
+## 2026-12-04 交接 + 本地 mock-pay 全链路验证（新对话接手）
+
+### 交接背景
+新对话接手时**历史会话检索 0 条**，交接依据 = 本文件 + git 历史 + `%TEMP%\qwenwork\deploy1204\`。
+接手时状态：`main = a5145f1` 已推送、工作区干净；本地三端在跑（3000 PID 7068 / 5173 / 5174），
+MySQL/Redis 正常，健康检查 401/200/200，后端日志无 ERROR。
+
+### 用户已验证
+**本地超管 2FA 登录成功**（5174/admin，验证码收得到）。12-03 留下的 A2 关单。
+⚠️ A3「轮换 QQ 邮箱 SMTP 授权码」仍待用户操作（12-03 曾把授权码误打印进会话）。
+
+### 今日代码提交（上一个对话）
+`a5145f1 fix(payment)`：本地无 `ALIPAY_*` 时，裸 Error→500 改为 503 + 明确文案；
+`create()` 前置 `isConfigured()`，避免 SDK 未配置时留孤儿订单。
+端到端已验：503 + 订单数 24→24。**未部署生产**（生产已配置支付，该分支不触发）。
+
+### B 方案：本地 mock-pay 全链路（本次完成）
+用户选择「先用项目自带 mock-pay 测通全链路，再给本地接支付宝」。
+**前置条件坑**：本地库 `system_configs` 原本**没有** `mock_pay_enabled` 键，直接调会被 400 拒绝
+（双保险：`NODE_ENV!=='production'` + 该键必须显式 `'1'`）。探针里临时 INSERT，finally 中 DELETE 恢复原状。
+
+结果 **11/11 PASS**（首轮 9 项 + 补验 2 项；首轮 3 个 FAIL 是探针把 Nest 默认 `POST 201`
+误判为失败，业务判据全对，已修正判据并复用已生成订单补验，未新增积分）：
+
+```
+PASS 支付未配置 503 + 明确文案        PASS 503 零孤儿订单（24→24）
+PASS 套餐列表 starter ¥19.9=200积分   PASS 临时开启本地 mock 开关
+PASS 下单 #35 AI-12047WFW             PASS 模拟支付 -> status=paid
+PASS 积分原子到账 985→1185 (+200)     PASS 订单列表 paid + paid_at
+PASS 重复 mock-pay 幂等               PASS 越权支付他人订单 404
+PASS 已取消订单 mock-pay 400          PASS mock 开关已恢复原状（行删除）
+```
+
+**本地测试残留**（未清理，如需还原请删除订单 35/36 并把 user 16 积分减 200）：
+订单 35 = paid（200 积分已到账），订单 36 = cancelled；user 16 `Lee-1` credits 985→1185。
+探针（临时目录，非仓库）：`%TEMP%\qwenwork\deploy1204\mock-pay-e2e.cjs`、`mock-pay-recheck.cjs`。
+**局限**：Order 前端页未接 mock 链（grep 零命中），B 是 API 探针验证，不是 UI 验证。
+
+### 下一步（待用户确认）
+给本地接支付宝（A 方案）前需拍板三点：① 生产私钥再落一份本地明文；
+② `ALIPAY_NOTIFY_URL` 若仍指生产，**真扫码付款会打生产回调、触发 pay-order-missing 告警且本地不到账**，
+只能测「生成收银台 URL」不能真付；③ 是否顺手给 Order 页加开发期 mock 回落（C 方案，改共用前端页）。
+未获明确确认前不动生产凭据。
+
+### QQ 邮箱 SMTP 授权码轮换 ✅ 已完成（12-03 遗留 A3 关单）
+用户选择「我自己新建码、但由你批量替换」，且**明文不经过对话**：
+用户用记事本把新码写入 `%TEMP%\qwenwork\deploy1204\smtp-new.txt`，
+脚本读取后替换、复核、删除临时文件；本地和生产 /tmp 临时码均已删除，全程零回显。
+
+审计出的活码共 **6 处**（旧 SHA `a70db7bf`，新 SHA `60daf16c`，长度均 16）：
+```
+本地  D:\AI-Anime\backend\.env L32、.env.local L32
+生产  backend/.env L32、backend/.env.local L5、backend/.env.bak_reqpass L32、
+      rollback/20261203-160156/env.snapshot L32
+```
+其它 4 处 `SMTP_PASS` 是测试假值（`notify-di-test.cjs` 的 `fake` 值）或 `leak-scan*.ps1`
+的正则，不是活码；按旧码哈希全盘反查无其它副本。本地库无邮件相关配置键。
+
+替换后重启：本地后端（新 PID 5364，健康检查 401/200/200，日志无 SMTP 报错）、
+生产 `pm2 restart ai-anime-backend --update-env`（online，site=200 / api=401）。
+最终复核 6 处全部 `60daf16c`，旧码 `a70db7bf` 归零。
+**待用户自行验证**：本地 5174/admin 再登一次收验证码；生产 notify 真发信需用户同意（会发真邮件）。
+
+一个环境坑：PowerShell 5.1 `Start-Process` 在 `HTTPS_PROXY`/`https_proxy` 大小写重复键时会
+抛 `ArgumentException`（"已添加项。字典中的关键字…"），看起来像启动失败。改用受管后台任务
+直接跑 node 即可，别误判成服务问题。
+
 ## 2026-12-03 收工：今日完成 / 未完成 / 明天从哪接
 
 ### 今天做完了什么
