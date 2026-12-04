@@ -1,5 +1,53 @@
 # 修复日志
 
+## 2026-12-04 人设：中文改完一键同步英文提示词（用户需求）
+
+### 用户诉求
+在「人物与人设」里改中文人设（外貌/服装/配饰/标志）时，要有一个按钮，
+**按改后的中文重新生成这一个人的英文提示词**，让中英文保持同步。
+
+### 为什么不能只加个按钮
+原来只有一个「生成人设提示词」入口，它一次把所有角色的英文**全部重摇**。
+用户改完 A 的外貌点它，已经调好的 B/C/D 会被一起覆盖 —— 这正是「改了中文英文跟不上」的根因。
+
+### 改动
+- `backend/.../comic-studio.service.ts`
+  - 抽出 `personaBrief(c)` + `personaTemplatePrompt(p, brief)`，全量与单量共用同一套模板/兜底，不再各写一份。
+  - **brief 补上 role / age / gender**：模板明确要求英文提示词先写「有吸引力的人类（gender + age 感）」，
+    原来只送 appearance/costume/accessories/signature，模型只能瞎猜年龄性别。
+  - 新增 `regenerateCharacterPrompt(userId, id, characterId)`：只重写一个人，其余角色原样保留；
+    返回 `{ characterId, name, prompt, source: 'llm'|'local', locked }`（local 表示模型不可用、退本地规则拼装）。
+- `backend/.../comic-studio.controller.ts`
+  - `POST /api/comic-studio/:id/characters/:characterId/prompt`
+  - 与已有的 `POST :id/characters/prompts`（全量）不冲突：段数不同，`prompts` ≠ `prompt`。
+- `frontend/.../index.tsx`
+  - 每张人物卡的英文提示词区加「按中文重新生成」按钮（`SyncOutlined`，带 loading）。
+  - `syncPromptFromChinese(i)`：**先 `PUT /characters` 把中文落库，再调单人接口** ——
+    中文人设只是本地 state，不先存就直接调等于拿旧中文重写，白跑一次模型。
+  - 提示词区改为**始终渲染**（原来 `{c.prompt && ...}`，没生成过就看不到按钮）。
+  - 顶部「生成人设提示词」加 `Popconfirm`：会覆盖全部角色已手改的英文，并指向单人按钮。
+  - **顺带修一个既有 bug**：`年龄/性别` 原是一个输入框，value 拼了 `age+gender` 却只写回 `age`，
+    编辑一次就变成「19 女 女」。拆成「年龄」「性别」两个字段各写各的。
+
+### 验证（探针 8/8 PASS）
+`%TEMP%\qwenwork\deploy1204\probe-prompt-sync.cjs`（自建临时项目 27，跑完已删）
+- T1 单人接口 201、`source=llm`、提示词 505 字符
+- T2 落库值与返回值一致
+- T3 **其他角色一字未动**（c2 预置哨兵值原样保留）← 本次需求核心
+- T4 纯英文（汉字 0、字母 408）
+- T5 未知人物 → 404
+- T6 老的全量接口仍可用（路由没被 `:characterId` 抢走）
+- 效果：中文「深红色旗袍、火焰纹、琥珀发簪、腰间火焰铜饰、左耳后火焰胎记」
+  → 英文 `a deep crimson silk qipao with embroidered flame patterns…an amber hairpin…
+  a small flame-shaped copper ornament hangs at her waist…a tiny flame-shaped birthmark sits behind her left ear`，
+  且遵守人类优先（没有写成火做的身体）
+
+### 界面核对（无头 Chrome + 注入 token，只读 GET）
+项目 24：人物卡 4 张、「按中文重新生成」4 个、「年龄」4 个、「性别」4 个、旧「年龄/性别」0 个、
+英文提示词框 4 个；无 pageerror（只有 antd 既有 deprecated 警告）。
+截图 `%TEMP%\qwenwork\deploy1204\shot-step1.png`。
+
+
 ## 2026-12-04 设定本图片可删除 + 生图「延迟计费」（用户需求）
 
 ### 用户诉求
