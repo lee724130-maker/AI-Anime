@@ -637,14 +637,28 @@ export class ComicStudioService {
 
   // ---------- 阶段 2：人设提示词 → 角色设定本 ----------
 
+  /** 送给人设提示词模板的人物简报：只给生图真正用得上的字段。
+   *  age/gender 必须送 —— 模板要求英文提示词里先写「有吸引力的人类（gender + age 感）」，
+   *  只送外貌的话模型只能瞎猜年龄性别。 */
+  private personaBrief(c: ComicCharacter) {
+    return {
+      id: c.id, name: c.name, role: c.role, age: c.age, gender: c.gender,
+      appearance: c.appearance, costume: c.costume, accessories: c.accessories, signature: c.signature,
+    };
+  }
+
+  private async personaTemplatePrompt(p: ComicProject, brief: any[]): Promise<string> {
+    const tpl = await this.template(TPL.persona, DEFAULT_PERSONA_TEMPLATE);
+    return tpl
+      .replace(/\{\{characters\}\}/g, JSON.stringify(brief))
+      .replace(/\{\{style\}\}/g, p.style_mode === 'anime' ? '动漫插画' : '真人写实照片');
+  }
+
   async generateCharacterPrompts(userId: number, id: number) {
     const p = await this.owned(userId, id);
     const chars = this.parseChars(p);
     if (!chars.length) throw new BadRequestException('请先识别人物');
-    const tpl = await this.template(TPL.persona, DEFAULT_PERSONA_TEMPLATE);
-    const brief = chars.map((c) => ({ id: c.id, name: c.name, appearance: c.appearance, costume: c.costume, accessories: c.accessories, signature: c.signature }));
-    const prompt = tpl.replace(/\{\{characters\}\}/g, JSON.stringify(brief))
-      .replace(/\{\{style\}\}/g, p.style_mode === 'anime' ? '动漫插画' : '真人写实照片');
+    const prompt = await this.personaTemplatePrompt(p, chars.map((c) => this.personaBrief(c)));
     let map = new Map<string, string>();
     try {
       const j = await this.llmJson(prompt, 0.3);
@@ -655,6 +669,35 @@ export class ComicStudioService {
     for (const c of chars) c.prompt = map.get(c.id) || this.personaText(c);
     await this.saveChars(p, chars);
     return this.getById(userId, id);
+  }
+
+  /**
+   * 按当前中文人设重新生成**单个**角色的英文提示词（2026-12-04 用户需求）。
+   *
+   * 为什么需要它：原来只有「生成人设提示词」这一个入口，一次把所有角色的英文全部重摇，
+   * 用户改完 A 的外貌后点它，已经调好的 B/C/D 也会被覆盖 —— 中文改了英文却没法只同步一个人。
+   * 这里只重写指定的一个人，其余角色原样保留。
+   *
+   * 返回 source=llm 表示真的走了模型；source=local 表示模型不可用、退到本地规则拼装（可再点一次重试）。
+   */
+  async regenerateCharacterPrompt(userId: number, id: number, characterId: string) {
+    const p = await this.owned(userId, id);
+    const chars = this.parseChars(p);
+    const c = chars.find((x) => x.id === characterId);
+    if (!c) throw new NotFoundException('人物不存在');
+    const prompt = await this.personaTemplatePrompt(p, [this.personaBrief(c)]);
+    let text = '';
+    try {
+      const j = await this.llmJson(prompt, 0.3);
+      const hit = Array.isArray(j?.prompts) ? j.prompts.find((x: any) => String(x.id) === String(c.id)) : null;
+      text = String(hit?.prompt || '').trim();
+    } catch (e: any) {
+      this.logger.warn(`单人提示词 LLM 失败，改用本地拼装（${c.id}）: ${e.message}`);
+    }
+    const source = text ? 'llm' : 'local';
+    c.prompt = text || this.personaText(c);
+    await this.saveChars(p, chars);
+    return { characterId: c.id, name: c.name, prompt: c.prompt, source, locked: !!c.locked };
   }
 
   private blockPrompt(p: ComicProject, c: ComicCharacter, block: { key: string; prompt: string }, item?: { reference_image?: string }): string {

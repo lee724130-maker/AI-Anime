@@ -95,6 +95,16 @@ export class ComicStudioController {
     return this.service.generateCharacterPrompts(req.user.id, id);
   }
 
+  /** 只重写某一个角色的英文提示词（改了中文外貌/服装后点按钮同步，不影响其他人） */
+  @Post(':id/characters/:characterId/prompt')
+  regenerateCharacterPrompt(
+    @Req() req,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('characterId') characterId: string,
+  ) {
+    return this.service.regenerateCharacterPrompt(req.user.id, id, characterId);
+  }
+
   @Post(':id/sheets/generate')
   generateCharacterSheet(@Req() req, @Param('id', ParseIntPipe) id: number, @Body() body: any) {
     return this.service.generateCharacterSheet(req.user.id, id, body);
