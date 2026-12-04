@@ -48,22 +48,36 @@ const DEFAULT_OUTLINE_TEMPLATE = `你是一位资深漫画编剧。请根据用�
 严格输出 JSON（不要解释、不要 markdown 代码块）：
 {"logline":"一句话梗概","outline":"完整大纲，含开端/推进/转折/收束，300-500字，中文","scenes":["场景1","场景2","场景3"]}`;
 
-const DEFAULT_CHARACTERS_TEMPLATE = `你是一位漫画人设师。请从下面的剧情大纲里识别出全部出场人物，并为每个人补全可用于 AI 生图的人设信息。
+const DEFAULT_CHARACTERS_TEMPLATE = `你是一位漫画人设师，同时熟悉 AI 生图模型的表达边界。请从下面的剧情大纲里识别出全部出场人物，并为每个人补全可用于 AI 生图的人设信息。
 
 【大纲】{{outline}}
 
-严格输出 JSON（不要解释、不要 markdown 代码块）：
-{"characters":[{"name":"姓名","role":"身份/职业","age":"年龄","gender":"性别","appearance":"脸型/五官/发型发色/瞳色/肤色/体型的中文描述","personality":"性格","costume":"服装逐件描述：上衣、下装、鞋、外搭、配饰，含颜色与材质","accessories":"随身物品与配饰","signature":"标志性特征（如发饰、疤痕、胎记）"}]}
+【人类优先铁律（最高优先级，覆盖大纲中的任何超自然写法）】
+1. 每个角色在画面上都必须是解剖结构正常、好看的人类：有真实的五官、皮肤、头发和四肢。appearance 字段只写人类外貌，禁止写「由火焰/能量构成」「灵魂体」「怪物」「非人形态」。
+2. 大纲里如果出现「火灵/水妖/雷神/灵魂/机器人」等非人设定，不要照抄进 appearance，而要改写进 costume / accessories / signature，并且服饰化：火焰绣纹、红色旗袍或长裙、带火焰纹样的发簪与腰间挂饰、局部微光等。人类特征约占八成，角色设定约占两成。
+3. 服装必须逐件写清（上衣、下装、鞋、外搭、颜色、材质），跨格最容易被模型改样。
+4. 只列出大纲中真实出现的人物；不要编造大纲里没有的主要角色。
 
-要求：只列出大纲中真实出现的人物；服装必须逐件写清（跨格最容易被模型改样）；不要编造大纲里没有的主要角色。`;
+严格输出 JSON（不要解释、不要 markdown 代码块）：
+{"characters":[{"name":"姓名","role":"身份/职业","age":"年龄","gender":"性别","appearance":"只写人类外貌：脸型/五官/发型发色/瞳色/肤色/体型，20-60字","personality":"性格","costume":"服装逐件描述：上衣、下装、鞋、外搭、配饰，含颜色与材质；超自然特征只在这里以纹样/装饰出现","accessories":"随身物品与配饰，可含服饰化的角色特征","signature":"标志性特征（发饰、疤痕、胎记、带纹样的腰饰等），必须是人类身上可佩戴的东西"}]}`;
 
 const DEFAULT_PERSONA_TEMPLATE = `你是 AI 生图提示词专家。请把下面的人设转成一段**英文**生图提示词，用于生成该角色的 CHARACTER PROFILE 设定本。
 
 【人物】{{characters}}
 【画风】{{style}}
 
+【人类优先铁律（最高优先级，覆盖人物资料里的任何非人描述）】
+1. 提示词必须首先把角色写成一个 anatomically normal, attractive human being（解剖结构正常、好看的人），有真实的五官、皮肤、眼睛、头发和四肢。先写人，再写设定。
+2. 「火/冰/雷/风/灵魂/妖/仙/神/能量体/机器人」等设定只允许作为服装纹样、发饰、妆容、挂饰、道具或极淡的局部微光装饰出现。严禁写成身体由火焰构成、通体燃烧、flame body、energy being、ghost、soul、spirit、monster、non-human anatomy。
+3. 人类外貌与人性描写约占八成，角色设定约占两成；角色设定不得改变五官比例、四肢数量、皮肤质感与正常体态。
+4. 正确示范——火灵：a beautiful young woman with soft facial features and long dark hair, wearing a crimson qipao with delicate embroidered flame patterns, a small amber hairpin and a subtle flame-shaped waist ornament, faint warm rim light。这是漂亮女性，火焰只在衣服纹样和配饰上。
+5. 错误示范（一律禁止）：a soul made of fire / a body engulfed in flames / a flaming ghost / a creature of pure energy。
+6. 不要写画风词（photorealistic / anime / illustration 等），画风由系统另行控制。
+
+【结构与篇幅】只输出一段英文提示词，60-90 个英文单词，固定顺序：有吸引力的人类（gender + age 感）→ 脸型五官 → 发型发色 → 体态 → 服装逐件（颜色+材质）→ 配饰 → 服饰化的角色特征 → 干净浅灰中性背景、正面均匀光、全身可辨。禁止写版式、文字、水印、多格要求、镜头语言。
+
 严格输出 JSON（不要解释、不要 markdown 代码块）：
-{"prompts":[{"id":"人物id","prompt":"英文提示词：逐项写脸型、发型发色、五官、服装逐件（含颜色材质）、配饰、标志性特征；要求干净中性背景、正面均匀光、全身可辨；不要写版式、不要写文字、不要写多格要求"}]}`;
+{"prompts":[{"id":"人物id","prompt":"按上述铁律与结构生成的英文提示词"}]}`;
 
 const DEFAULT_SCRIPT_TEMPLATE = `你是一位资深漫画编剧，同时熟悉 AI 生图模型的限制。请为一套竖版条漫生成完整分格脚本。
 
@@ -611,7 +625,9 @@ export class ComicStudioService {
   }
 
   private personaText(c: ComicCharacter): string {
-    return `${c.name}, ${c.role || ''}, ${c.age || ''} ${c.gender || ''}. Face and hair: ${c.appearance || ''}. Outfit item by item: ${c.costume || ''}. Accessories: ${c.accessories || 'none'}. Signature: ${c.signature || 'none'}.`;
+    // 本地兜底也要人类优先：LLM 全 provider 失败时会直接走到这里，不能把「全身火焰」
+    // 这类原始描述原样送进设定本。非人设定一律降格为服饰/配饰线索。
+    return `One anatomically normal, attractive human being: ${c.name}, ${c.role || ''}, ${c.age || ''} ${c.gender || ''}. Natural human face, skin, eyes and body. Face and hair: ${c.appearance || ''}. Outfit item by item: ${c.costume || ''}. Accessories: ${c.accessories || 'none'}. Signature: ${c.signature || 'none'}. Any elemental or supernatural trait must appear ONLY as embroidery, ornament, hairpin or faint decorative glow on the clothing, never as the body itself.`;
   }
 
   // ---------- 阶段 2：人设提示词 → 角色设定本 ----------
@@ -640,7 +656,11 @@ export class ComicStudioService {
     const persona = c.prompt || this.personaText(c);
     const style = p.style_block || STYLE_BLOCKS[p.style_mode];
     const base = block.prompt.replace(/\{\{persona\}\}/g, persona).replace(/\{\{style\}\}/g, style);
-    const lines = ['Create a clean CHARACTER PROFILE reference sheet panel.', base];
+    const lines = [
+      'Create a clean CHARACTER PROFILE reference sheet panel.',
+      '[HUMAN FIRST] The subject is ONE anatomically normal, attractive human being with a real human face, skin, eyes, hair and four limbs. Elemental or supernatural traits (fire, ice, spirit, energy) may appear ONLY as clothing embroidery, ornaments, hairpins or faint decorative glow — never as a body made of flame, an energy being, a ghost or a monster.',
+      base,
+    ];
     if (item?.reference_image) {
       // i2i：参考图已携带身份/服装/姿势，避免重复描述造成冲突（尤其禁止重新引入姿势约束，见 R7）
       lines.push('[REFERENCE IMAGE] Use the attached reference image as the basis for this character: adopt its EXACT face, hairstyle, outfit and pose. Reproduce the same identity and styling. Do NOT re-describe or alter the face/outfit/pose.');
@@ -651,7 +671,7 @@ export class ComicStudioService {
     } else {
       lines.push('[CONSISTENCY] Same face, same hairstyle, same outfit in every view. No outfit change, no second character.');
     }
-    lines.push('[HARD NEGATIVE] NO Chinese text, NO random letters, NO captions, NO watermark, NO mannequin lines, NO joints, NO stone tablets, NO engraved or inscribed text, NO signage with writing, plain neutral backdrop, even lighting.');
+    lines.push('[HARD NEGATIVE] NO Chinese text, NO random letters, NO captions, NO watermark, NO mannequin lines, NO joints, NO stone tablets, NO engraved or inscribed text, NO signage with writing, NO flame body, NO body engulfed in fire, NO energy being, NO ghost or soul form, NO monster, NO non-human anatomy, plain neutral backdrop, even lighting.');
     return lines.join('\n');
   }
 
@@ -940,17 +960,21 @@ export class ComicStudioService {
 
   private buildPrompt(p: ComicProject, panel: ComicPanel, chars: ComicCharacter[]): string {
     const people = this.involved(p, panel, chars);
-    const identity = people.map((c) => `${c.name}: ${c.appearance || c.prompt || ''}`).join(' | ') || p.character_card;
+    // 2026-12-04：优先用 LLM 优化过的英文 c.prompt（已含人类优先约束），
+    // 而不是原始中文 appearance（可能写「全身冒火的灵魂」，正是风格跑偏的源头）。
+    // 用户手改 appearance 后需重新点「生成人设提示词」才会同步到这里。
+    const identity = people.map((c) => `${c.name}: ${c.prompt || c.appearance || ''}`).join(' | ') || p.character_card;
     const costume = people.map((c) => `${c.name}: ${c.costume || ''} ${c.accessories || ''}`).join(' | ') || p.costume_card;
     return [
       'Using the attached CHARACTER PROFILE reference sheet(s) as the ONLY identity reference, create ONE single finished image of the SAME character(s).',
+      '[HUMAN FIRST] Every depicted character is ONE anatomically normal, attractive human being with a real human face, skin, eyes, hair and four limbs. Elemental or supernatural traits (fire, ice, spirit, energy) may appear ONLY as clothing embroidery, ornaments, hairpins or faint decorative glow — never as a body made of flame, an energy being, a ghost or a monster.',
       `[IDENTITY ONLY] ${identity} Keep the exact same face, hairstyle and hair colour as the character sheet.`,
       `[COSTUME ONLY] ${costume} Do not change or omit any garment.`,
       `[STYLE] ${p.style_block || STYLE_BLOCKS[p.style_mode]}`,
       `[SCENE ANCHOR] ${p.scene_anchor || 'plain pale studio backdrop, soft even light'}. Keep identical across all pages.`,
       `[CONTINUITY] ${panel.continuity || 'continuing from the previous page'}. Do not restate the whole scene.`,
       `[THIS PANEL] Action: ${panel.action || 'standing naturally'}. Expression: ${panel.expression || 'neutral'}. Framing: ${panel.camera || 'medium full-body shot'}.`,
-      '[HARD NEGATIVE] ONE single finished image of the depicted character(s). NO Chinese text, NO speech bubbles, NO captions, NO collage, NO triptych, NO split panels, NO multiple scenes, NO extra figures, NO outfit change, NO mannequin lines, NO stone tablets, NO engraved or inscribed text.',
+      '[HARD NEGATIVE] ONE single finished image of the depicted character(s). NO Chinese text, NO speech bubbles, NO captions, NO collage, NO triptych, NO split panels, NO multiple scenes, NO extra figures, NO outfit change, NO mannequin lines, NO stone tablets, NO engraved or inscribed text, NO flame body, NO body engulfed in fire, NO energy being, NO ghost or soul form, NO monster, NO non-human anatomy.',
     ].join('\n');
   }
 
