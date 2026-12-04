@@ -456,6 +456,37 @@ export default function ComicStudioPage() {
 
   const allLocked = characters.length > 0 && characters.every((c) => c.locked && c.sheet_url);
 
+  /** 进入「分格脚本」前的确认：这里之后设定本图片就要结算积分了，
+   *  结算后再回来增补图片会再扣、删图不退，所以必须让用户明确知道并主动确认。 */
+  const goScript = async () => {
+    if (!guard()) return;
+    let est: any = null;
+    try { est = (await api.get(`/api/comic-studio/${projectId}/estimate`)).data; } catch { /* 拿不到就只说规则 */ }
+    const pending = Number(est?.sheet_pending_images || 0);
+    const cost = Number(est?.sheet_pending_credits || 0);
+    const per = Number(est?.per_image_credits || 0);
+    Modal.confirm({
+      title: '进入「分格脚本」前请确认',
+      width: 540,
+      content: (
+        <div className="cst-confirm">
+          <p>
+            {pending > 0
+              ? <>本次将结算设定本 <b>{pending}</b> 张图片，共 <b>{cost}</b> 积分（单张 {per}）。按<strong>当前保留的张数</strong>结算，不按生成次数。</>
+              : <>设定本图片此前已结算过，本次<strong>不再扣费</strong>。</>}
+          </p>
+          <p>
+            进入下一步后再回来改动设定本：<b>新增的图片会再次扣积分</b>，已结算的图<b>删掉不退积分</b>。
+          </p>
+          <p>如果对现在生成出来的图还不满意，建议先点「取消」，留在本页继续调整。</p>
+        </div>
+      ),
+      okText: '确认无误，进入分格脚本',
+      cancelText: '取消，继续调整',
+      onOk: () => setStep(3),
+    });
+  };
+
   // ---------- 阶段 4~6 ----------
   const genScript = async () => {
     if (!guard()) return;
@@ -774,7 +805,7 @@ export default function ComicStudioPage() {
                 <span className="cst-step__hint">{!allLocked ? '需所有人物的 4 个必选块完成并锁定设定本' : ''}</span>
                 <span className="cst-step__acts">
                   <Button onClick={() => setStep(1)}>返回改人设</Button>
-                  <Button type="primary" disabled={!allLocked} onClick={() => setStep(3)}>全部已锁定，去生成分格</Button>
+                  <Button type="primary" disabled={!allLocked} onClick={goScript}>全部已锁定，去生成分格</Button>
                 </span>
               </div>
             </div>

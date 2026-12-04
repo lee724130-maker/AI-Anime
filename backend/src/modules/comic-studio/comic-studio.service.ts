@@ -1068,12 +1068,21 @@ export class ComicStudioService {
     const p = await this.owned(userId, id);
     const groups = this.groupsOf(this.parseSpec(p));
     const per = await this.generateService.quoteImageCost(p.image_size);
+    // 设定本延迟计费：把「本次进入分格脚本要结算多少张、多少积分」一并给前端，
+    // 用于「进入下一步」的确认弹窗（后端 settleSheetCredits 才是真正扣费的唯一口径）。
+    const sheetTotal = this.countSheetImages(this.parseChars(p));
+    const sheetSettled = Number(p.sheet_settled_count || 0);
+    const sheetPending = Math.max(0, sheetTotal - sheetSettled);
     return {
       page_count: this.parseSpec(p).panels.length,
       base_count: groups.length,
       per_image_credits: per,
       total_credits: per * groups.length,
       image_size: p.image_size, ratio: p.ratio, model: p.model,
+      sheet_images: sheetTotal,
+      sheet_settled: sheetSettled,
+      sheet_pending_images: sheetPending,
+      sheet_pending_credits: per * sheetPending,
     };
   }
 
