@@ -1,5 +1,40 @@
 # 修复日志
 
+## 2026-12-04 漫画工作室生图提示词优化（人类优先）
+
+### 用户诉求
+LLM 生成的提示词杂乱、风格不符；「火灵」被画成全身冒火的灵魂，毫无人类特征，
+拼成漫画也不好看。要求：人物图**八分像人、两分角色特征**，角色特征向服饰/配饰/装饰靠拢
+（红色旗袍/长裙 + 火焰纹样 + 腰间挂饰），并贴合剧本。
+
+### 改动（源头治理 + 末端护栏，DB/代码/seed 三处同步）
+`backend/src/modules/comic-studio/comic-studio.service.ts`：
+- `DEFAULT_CHARACTERS_TEMPLATE`（id=10）：新增「人类优先铁律」——appearance 只写人类外貌，
+  非人设定（火灵/灵魂/妖）改写进 costume/accessories/signature 且服饰化。
+- `DEFAULT_PERSONA_TEMPLATE`（id=11）：新增人类优先铁律 + 火灵正确/错误示范 + 80/20 比例 +
+  固定结构（人类→脸→发→体态→服装逐件→配饰→服饰化特征→背景）+ 60-90 词上限 + 禁画风词。
+- `buildPrompt()`：`identity` 改为**优先 `c.prompt`**（LLM 优化过的英文）而非原始中文
+  `c.appearance`（「全身冒火的灵魂」正是跑偏源头）；新增 `[HUMAN FIRST]` 锚点 + 非人负向词
+  （NO flame body / energy being / ghost or soul form / monster / non-human anatomy）。
+- `blockPrompt()`：设定本块同样加 `[HUMAN FIRST]` + 负向词。
+- `personaText()`：LLM 失败兜底也带 human anchor + 服饰化约束。
+
+**DB 模板会覆盖代码兜底**（`template()` 按 name 查 `prompt_templates`），故用脚本把四个 comic
+模板从代码常量 UPSERT 进 DB，复核逐字一致。**seed 原本缺 id 8-11 comic 模板**，已补齐；
+同时发现 seed 的 id 8/9/10 原是 drama 三条附加模板，与 DB 现状冲突，已改其 id 为 12/13/14
+（本地 DB 中 drama 三条已不存在，改 seed id 不影响运行）。seed 与代码逐字一致、id 无重复。
+
+### 验证
+静态 18/18 PASS（源码 + dist + DB + seed 四处一致）。
+**真实 LLM 输出未能验证**：本地通义 key 返回 `403 Free quota exhausted`（所有模型免费额度耗尽），
+智谱 key 返回 `401 身份验证失败`（12-03 已作废）；agnes/sensenova 只有生图无文本通道。
+这是既有环境状态，非本次改动引入。**待额度恢复后用 `%TEMP%\qwenwork\deploy1204\test-human-first-*.cjs`
+跑极端火灵人设（appearance 故意写「身体由火焰构成」），确认输出为人类 + 服饰化火焰。**
+
+### 复用的验证工具
+`%TEMP%\qwenwork\deploy1204\`：`sync-comic-templates.cjs`（代码→DB 同步）、
+`rewrite-comic-seed.py` + `verify-comic-seed.py`（seed 重写/校验）、`verify-human-first.cjs`（18 项静态）。
+
 ## 2026-12-04 交接 + 本地 mock-pay 全链路验证（新对话接手）
 
 ### 交接背景
