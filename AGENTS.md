@@ -9,7 +9,7 @@ MySQL/Redis 正常，健康检查 401/200/200，后端日志无 ERROR。
 
 ### 用户已验证
 **本地超管 2FA 登录成功**（5174/admin，验证码收得到）。12-03 留下的 A2 关单。
-⚠️ A3「轮换 QQ 邮箱 SMTP 授权码」仍待用户操作（12-03 曾把授权码误打印进会话）。
+A3「轮换 QQ 邮箱 SMTP 授权码」✅ 已完成（见下方专有小节，用户验证新码收信通过）。
 
 ### 今日代码提交（上一个对话）
 `a5145f1 fix(payment)`：本地无 `ALIPAY_*` 时，裸 Error→500 改为 503 + 明确文案；
@@ -66,6 +66,22 @@ PASS 已取消订单 mock-pay 400          PASS mock 开关已恢复原状（行
 一个环境坑：PowerShell 5.1 `Start-Process` 在 `HTTPS_PROXY`/`https_proxy` 大小写重复键时会
 抛 `ArgumentException`（"已添加项。字典中的关键字…"），看起来像启动失败。改用受管后台任务
 直接跑 node 即可，别误判成服务问题。
+
+### 生产 notify 真实告警复验 ✅（新 SMTP 码下）
+用户同意后发一封真邮件。流程（沿用 12-03 技巧）：阈值 10 → `pm2 restart --update-env` →
+`@Timeout(60s)` 自动发 → 改回 85 → 再重启。
+日志铁证：`2026-12-04 16:54:13 [NotifyService] 告警已发送：[AI-Anime 告警] 磁盘使用率 56% 超过阈值 10%`。
+⚠️ 我自己第一次把阈值写成 `NULL`（不是 10），是 shell 引号嵌套写错；改用脚本参数列表重做才成功。
+教训重申：**先怀疑自己的命令**，复杂 SQL 一律写脚本文件传参，别拼 shell 字符串。
+
+### 今日提交/同步状态（含一个网络坑）
+- 本地 commit `bd7002c`（今日文档），远端 `a5145f1` 之后通过 **REST API** 写入了同内容 commit `fbca7c5b`，
+  两边 `AGENTS.md` 的 blob SHA 完全一致（`b36b9117…`），内容已同步。
+- 本地 `git status` 显示 `ahead 1` 是因为 **git 协议连不上 GitHub**，`origin/main` 的 ref 没能更新，
+  不是内容没上去。下次网络恢复后 `git fetch` 即可对齐。
+- 坑：`github.com` 被解析到 `57.155.223.240` 且 443 不通；`api.github.com`（20.205.243.168）正常；
+  `ssh.github.com:443` 可握手但本机无 GitHub SSH key；本地代理 `127.0.0.1:64108` 502。
+  结论：**本机 git push 不可用，REST API（走系统 git credential）可用**。
 
 ## 2026-12-03 收工：今日完成 / 未完成 / 明天从哪接
 
