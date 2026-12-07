@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Button, Tabs, Select, Input, Space, Typography, Tag,
   Image, Pagination, message, Spin, Empty, Tooltip,
@@ -35,8 +35,17 @@ interface GalleryItem {
 
 const PAGE_SIZE = 48;
 
+/** 可收录类别：URL ?cat= 与 Tabs key 一一对应；face 是默认类，规范 URL 不带参数 */
+const CAT_KEYS = ['face', 'styling', 'costume', 'pose'] as const;
+type CatKey = typeof CAT_KEYS[number];
+const parseCat = (v: string | null): CatKey => (CAT_KEYS.includes(v as CatKey) ? (v as CatKey) : 'face');
+
 export default function OpenGalleryPage() {
   const navigate = useNavigate();
+  // 2026-12-07 阶段2：?cat= 决定初始类别，切 tab 同步 URL（不刷新）。
+  // 每个类别有独立可分享 URL + canonical，避免 4 类内容被 Google 判为重复页。
+  const [searchParams, setSearchParams] = useSearchParams();
+  const catFromUrl = parseCat(searchParams.get('cat'));
   // 2026-12-02 起本页对匿名开放：三个原本默认"已登录"的入口要按登录态分流，
   // 否则匿名访客点"返回"会被 ProtectedRoute 弹到 /login，看起来像页面坏了。
   const authed = useAuthStore((s) => !!s.token);
@@ -44,7 +53,7 @@ export default function OpenGalleryPage() {
   const [faces, setFaces] = useState<GalleryItem[]>([]);
   const [costumes, setCostumes] = useState<GalleryItem[]>([]);
   const [poses, setPoses] = useState<GalleryItem[]>([]);
-  const [tab, setTab] = useState<'face' | 'styling' | 'costume' | 'pose'>('face');
+  const [tab, setTab] = useState<CatKey>(catFromUrl);
   const [hair, setHair] = useState<string | undefined>();
   const [cat, setCat] = useState<string | undefined>();
   const [poseSeries, setPoseSeries] = useState<string | undefined>();
@@ -54,6 +63,9 @@ export default function OpenGalleryPage() {
   const [page, setPage] = useState(1);
   const [imported, setImported] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // URL ?cat= 变化时同步 tab（覆盖浏览器前进/后退、直接改地址栏的场景）
+  useEffect(() => { setTab(catFromUrl); }, [catFromUrl]);
 
   useEffect(() => {
     setLoading(true);
@@ -220,7 +232,13 @@ export default function OpenGalleryPage() {
       <div className="gal-panel">
         <Tabs
           activeKey={tab}
-          onChange={(k) => { setTab(k as any); setPage(1); setPoseSeries(undefined); setPoseCat(undefined); setPoseAngle(undefined); }}
+          onChange={(k) => {
+            const key = parseCat(k as string);
+            setTab(key);
+            setPage(1); setPoseSeries(undefined); setPoseCat(undefined); setPoseAngle(undefined);
+            // face 是默认类，规范 URL 为 /open-gallery（不带参数）；其余类带 ?cat=
+            setSearchParams(key === 'face' ? {} : { cat: key }, { replace: true });
+          }}
           items={[
             { key: 'face', label: `人脸（${faces.filter((x) => x.kind === 'face').length}）`, children: galleryContent },
             { key: 'styling', label: `造型（${faces.filter((x) => x.kind === 'styling').length}）`, children: galleryContent },

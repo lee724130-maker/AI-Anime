@@ -21,4 +21,10 @@ export class RegisterDto {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  /** 阶段2 邀请裂变：选填，邀请人的 invite_code；无效码被忽略，不阻断注册 */
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  invite_code?: string;
 }

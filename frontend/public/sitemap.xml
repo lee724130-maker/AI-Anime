@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  AI-Anime 站点地图 · 2026-12-02 更新
+  AI-Anime 站点地图 · 2026-12-07 更新（阶段2：图鉴 4 类别各自独立 URL + canonical）
 
   ⚠️ 这里只收录**无登录态也能真正渲染出内容**的页面。
   依据不是读路由守卫代码猜的，而是用无 token 的 headless 浏览器逐个实测生产站的落点：
@@ -30,9 +30,27 @@
   </url>
   <url>
     <loc>https://anime.leesystem.xyz/open-gallery</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://anime.leesystem.xyz/open-gallery?cat=styling</loc>
+    <lastmod>2026-12-07</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://anime.leesystem.xyz/open-gallery?cat=costume</loc>
+    <lastmod>2026-12-07</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://anime.leesystem.xyz/open-gallery?cat=pose</loc>
+    <lastmod>2026-12-07</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://anime.leesystem.xyz/register</loc>

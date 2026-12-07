@@ -41,6 +41,13 @@ export class User {
   @Column({ type: 'boolean', default: false })
   test_notice_dismissed: boolean;
 
+  /** 阶段2 邀请裂变：本人邀请码（唯一，注册时生成）；invited_by = 邀请人 user.id */
+  @Column({ name: 'invite_code', type: 'varchar', length: 16, nullable: true, unique: true })
+  invite_code: string | null;
+
+  @Column({ name: 'invited_by', type: 'int', nullable: true })
+  invited_by: number | null;
+
   @CreateDateColumn()
   created_at: Date;
 }

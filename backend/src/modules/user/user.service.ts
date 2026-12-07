@@ -25,6 +25,19 @@ export class UserService {
     return user;
   }
 
+  /** 阶段2 邀请裂变：我的邀请码 + 已邀请人数（只统计通过本码注册的用户） */
+  async getInvite(userId: number) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('用户不存在');
+    const invitedCount = await this.userRepo.count({ where: { invited_by: userId } });
+    return {
+      invite_code: user.invite_code,
+      invited_count: invitedCount,
+      reward: 50,
+      share_url: user.invite_code ? `/register?invite=${user.invite_code}` : null,
+    };
+  }
+
   async dismissTestNotice(userId: number) {
     const result = await this.userRepo.update(userId, { test_notice_dismissed: true });
     if (!result.affected) throw new NotFoundException('用户不存在');

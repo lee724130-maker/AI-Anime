@@ -23,4 +23,11 @@ export class UserController {
   getDashboard(@Req() req) {
     return this.userService.getDashboard(req.user.id);
   }
+
+  /** 阶段2：我的邀请码与邀请人数 */
+  @Get('invite')
+  @UseGuards(JwtAuthGuard)
+  getInvite(@Req() req) {
+    return this.userService.getInvite(req.user.id);
+  }
 }

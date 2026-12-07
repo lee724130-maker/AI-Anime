@@ -1,5 +1,59 @@
 # 修复日志
 
+## 2026-12-07 19:10 阶段 2 代码层全部完成（本地验收通过；生产部署待明天）
+
+> 用户指示「今天到此为止，明天再开展后续工作」。本节记录断点，明天按此继续，不重新摸排。
+
+### 阶段 2 已完成项（全部本地探针通过）
+| 项 | 内容 | 验证 |
+|---|---|---|
+| 2.1 | GSC 首页收录 | 已确认 indexed（见 18:07 节） |
+| 2.2 | SEO 落地页矩阵：`open-gallery?cat=face/styling/costume/pose` 独立 canonical/og/JSON-LD，sitemap 3→6 URL | 23/23 PASS |
+| 2.3 | 新用户首单引导卡（Home，localStorage 埋点，不引第三方 SDK） | 10/10 PASS |
+| 2.5 | 内容化分享（作品卡分享按钮 + `/?work=&t=&a=` og 页） | 7/7 PASS |
+| 2.4 | 邀请裂变（邀请码 + 双端 +50 + 防刷） | **26/26 PASS**（`tools/invite-probe.cjs`） |
+
+### 2.4 邀请裂变实现清单（代码已落地，本地 MySQL 已手工加列）
+- 迁移 `backend/src/migrations/1794150000000-AddUserInvite.ts`：`users.invite_code varchar(16) UNIQUE` + `users.invited_by int` + 两个索引，
+  吞 `ER_DUP_FIELDNAME`/`ER_DUP_KEYNAME` 幂等。**生产 `DB_SYNCHRONIZE=0`，必须靠此迁移加列，不能靠实体同步。**
+- 实体 `user.entity.ts` 加两列；`register.dto.ts` 加可选 `invite_code`（≤16）。
+- `auth.service.ts`：注册时生成 8 位无易混字符邀请码（`crypto.randomInt`，DB 唯一索引兜底 + 撞码重试一次），
+  写 `invited_by`；有效邀请码双方各 +50；无效码静默忽略不阻断注册。
+- **探针发现的真实修复**：邀请码查询原先只 `trim()`，依赖 MySQL collation 大小写不敏感；
+  生产若 collation 不同则小写码失效。已改为 `trim().toUpperCase()` 显式归一化，跨环境一致。
+- `user.service.ts` / `user.controller.ts`：新增 `GET /api/user/invite`（需登录）返回
+  `invite_code / invited_count / reward=50 / share_url=/register?invite=XXXX`。
+- 前端：`RegisterPage.tsx` 读 `?invite=` 自动带入并提示；`User/index.tsx` 邀请卡展示邀请码/人数/一键复制链接（clipboard + execCommand 兜底）。
+- 防刷：邀请关系由 `invited_by` 一次性绑定天然幂等；注册 IP 限 2/天（本地回环跳过）；接口 `@Throttle` 10/min。
+- 探针实测覆盖：基础注册 100、双方 +50、invited_by 绑定、邀请人数递增、无效码不发奖、重复注册 409 不重复加奖、
+  小写码归一化后正常发奖。探针自动清理 `__inviteprobe_%` 账号，不影响真实用户。
+
+### 明天断点（按序执行，勿跳）
+1. **阶段 2 全量回归**：把 2.2/2.3/2.5/2.4 四个探针连跑一遍（各自独立 playwright/API，无需重跑单项）。
+2. **提交 GitHub**：本机 git push 仍不可用（github.com 污染 IP），沿用 `git credential fill` + GitHub REST API 逐文件同步；
+   注意 `docs/下一阶段工作计划-2026-12-07.md` 等中文路径需 `urllib.parse.quote`。
+3. **生产部署**：先备份 env + 数据库快照 → 上传新前端 dist 与后端 dist → **执行 `1794150000000-AddUserInvite` 迁移** →
+   `pm2 restart --update-env`（`DB_SYNCHRONIZE=0` 保持）→ 生产验收：注册/邀请码/+50/个人中心邀请卡、首页/SEO 页/分享页全绿。
+4. **输出阶段 3「体验质量」方案**，等用户检验允许后再开工（用户明确明天再开展）。
+
+### 环境备忘
+- 本地后端入口是 `dist/main.js`（非 `dist/src/main.js`）；`nest build` 会触发环境 safe-delete 超时，
+  用 `npx tsc -p tsconfig.build.json` 直接编译即可。
+- 探针启动后端须用 `(cd backend && exec node dist/main.js) & PID=$!`，否则 `cd && node &` 的 PID 是子 shell，
+  node 变孤儿进程残留 3000 端口，导致 `@Throttle 10/min` 计数累积误报 429。
+
+## 2026-12-07 18:07 阶段 2 · 2.1 GSC 首页收录确认（用户操作，只读核查）
+
+- 用户在 GSC URL Inspection 检查 `https://anime.leesystem.xyz/`（这次是首页，上一张截图误测了 open-gallery）。
+  结果：**`URL is on Google` / `Page is indexed` / HTTPS 正常** → **首页已被收录**，推翻 12-03「首页零处理证据」旧诊断。
+- 日志佐证（`/www/wwwlogs/anime.leesystem.xyz.log`）：真 `Googlebot/2.1` 抓首页 9 次（12-01 最近，200）；
+  今天 49 条真 Googlebot Smartphone（Nexus 5X）在渲染 open-gallery 全资源；`Googlebot-Image` 今天抓 og-image.jpg(188KB)。
+- sitemap 三 URL（`/`,`/open-gallery`,`/register`）正常，robots.txt 1774B，验证文件 google9db0f0bc2f873299.html 在。
+- ⚠️ GSC 首页按钮为可点的 `Request Indexing`（旁注 Page changed?），因 Google 缓存的是旧版 HTML(738B)，
+  线上现为 4583B 带完整 SEO meta。建议用户点一次刷新快照（不影响收录状态）。
+- 待办：GSC 仍显示 open-gallery「URL is not on Google / URL unknown」（虽已 Indexing requested 且真 Googlebot 在抓），
+  属新页未收录正常延迟，继续观察。
+
 ## 2026-12-07 17:50 阶段 1「止血清障」完成（用户确认四阶段优先级后执行，已上线）
 
 ### 执行范围（按 `docs/下一阶段工作计划-2026-12-07.md`，密钥迁出数据库按建议往后放）

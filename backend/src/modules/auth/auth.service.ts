@@ -76,15 +76,55 @@ export class AuthService {
     if (!valid) throw new ConflictException('验证码错误或已过期');
 
     const hashed = await bcrypt.hash(dto.password, 10);
+
+    // 阶段2 邀请裂变：验证邀请码（忽略无效码，不阻断注册）。
+    // 显式转大写：邀请码生成时全是大写，但 MySQL 默认 collation 大小写不敏感，
+    // 若不归一化，行为会随生产/本地 collation 变化（大小写敏感时小写码会失效）。
+    const inviteCode = dto.invite_code ? dto.invite_code.trim().toUpperCase() : '';
+    const inviter = inviteCode
+      ? await this.userRepo.findOne({ where: { invite_code: inviteCode } })
+      : null;
+
     const user = this.userRepo.create({
       username: dto.username,
       email: dto.email,
       password: hashed,
+      invite_code: await this.generateInviteCode(),
+      invited_by: inviter?.id ?? null,
     });
-    const saved = await this.userRepo.save(user);
-    this.logger.log(`新用户注册: ${saved.username} (id=${saved.id}, email=${saved.email})`);
+    let saved: User;
+    try {
+      saved = await this.userRepo.save(user);
+    } catch (e: any) {
+      // 邀请码极小概率撞唯一索引：换一个再存一次
+      if (String(e?.message || '').includes('invite_code') || e?.code === 'ER_DUP_ENTRY') {
+        user.invite_code = await this.generateInviteCode();
+        saved = await this.userRepo.save(user);
+      } else throw e;
+    }
+    this.logger.log(`新用户注册: ${saved.username} (id=${saved.id}, email=${saved.email})${inviter ? `, 邀请人=${inviter.id}` : ''}`);
+
+    // 邀请奖励：双方各 +50，用 invited_by 非空做天然幂等（每个账号只会被邀请一次）
+    if (inviter && inviter.id !== saved.id) {
+      const REWARD = 50;
+      await this.userRepo.manager.query('UPDATE users SET credits = credits + ? WHERE id = ?', [REWARD, inviter.id]);
+      await this.userRepo.manager.query('UPDATE users SET credits = credits + ? WHERE id = ?', [REWARD, saved.id]);
+      this.logger.log(`[invite] 邀请奖励: inviter=${inviter.id} +${REWARD}, invitee=${saved.id} +${REWARD}`);
+    }
 
     return this.buildToken(saved);
+  }
+
+  /** 生成 8 位大写字母数字邀请码（无易混字符），DB 唯一索引兜底 */
+  private async generateInviteCode(): Promise<string> {
+    const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = Array.from({ length: 8 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
+      const exists = await this.userRepo.findOne({ where: { invite_code: code } });
+      if (!exists) return code;
+    }
+    // 极端碰撞兜底：加时间戳后缀（仍在 16 位内）
+    return (Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('') + Date.now().toString(36).toUpperCase()).slice(0, 16);
   }
 
   async login(dto: LoginDto) {
