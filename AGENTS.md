@@ -1,5 +1,32 @@
 # 修复日志
 
+## 2026-12-07 17:50 阶段 1「止血清障」完成（用户确认四阶段优先级后执行，已上线）
+
+### 执行范围（按 `docs/下一阶段工作计划-2026-12-07.md`，密钥迁出数据库按建议往后放）
+1. **审计备份表密钥（不回显明文）**：`system_configs_bak_20261203`(34行) / `_b`(36行) 用 `SHA2(config_value,256)`
+   比对主表：`agnes_api_key`/`sensenova_api_key`/`tongyi_api_key` 三把 **bak 值 == 当前值 = 仍活着**（主表也在）；
+   `zai_api_key` 主表已删、控制台已作废。删备份表不影响功能，只消除「明文散落、dump 带走」风险。
+2. **删表**：回滚点 `rollback/20261207-174656-pre-drop-bak`（快照 33 表含备份表数据，gzip OK）→
+   DROP 两张 bak 表 → 33→31 表，bak 残留 0，主表 key 3 / 35 行不变，`feature_releases_bak_20261202` 保留（不含密钥）。
+3. **nginx soft-404**：在 `extension/anime.leesystem.xyz/seo-hardening.conf` 追加
+   `location ~* ^/(wp-|xmlrpc|cgi-bin|phpmyadmin|pma|adminer) { return 404; }`（改前备份到回滚点）；
+   `nginx -t` 通过 → reload。验证：wp-admin/xmlrpc.php/wp-json/cgi-bin 均 **404**；
+   `/phpmyadmin` 返 000（主配置原有 `return 444` 优先级更高，既有行为）；
+   真实路由 open-gallery/comic-studio/1 与 /api 仍 200；普通乱输路径仍走 SPA 200（正常，不破坏前端路由）。
+   ⚠️ 踩坑：脚本首次验证 wp-* 显示 200 是 reload 传播瞬间读到旧 worker；稳定后复测全 404。
+4. **admin 上线**：生产停在 10-23（`index-BWYuNsbJ.js`），本地已含 `25b3554` 系统日志页 + `c558cd7` HMR 修复。
+   重新 `tsc -b && vite build`（入口 `index-CYFvZyHe.js`，含 Logs 特征）→ 打包 sha256 `e3922eed…` 上传校验一致 →
+   备份 `admin/dist_bak_20261207-175010` → 覆盖式发布（带 HTTP 失败自动回滚）。
+   验证：admin 首页/JS 全 200，无头浏览器登录页渲染正常（标题「AI Anime 管理后台」、账号/密码/按钮齐全）、**0 JS 错误**。
+
+### 整体验收（全绿）
+home 200 / api 401 / og 200 / admin 200；表 31、bak 残留 0、主表 key 3；
+soft-404 生效；pm2 online restarts 76；error log 仍 11-06（无新错）；支付 SDK 初始化成功；三回滚点齐全。
+临时文件（本地 tar + 远端脚本/包）已清，工作区干净。
+
+### 下一阶段
+阶段 2「增长破零」（GSC 首页收录、SEO 落地页矩阵、新用户首单引导、邀请裂变、分享页）——**待用户检验批准后开工**。
+
 ## 2026-12-07 16:37 生产 `DB_SYNCHRONIZE` 隐患修复（用户批准「允许」后执行，已上线）
 
 ### 背景
