@@ -1,5 +1,35 @@
 # 修复日志
 
+## 2026-12-07 16:37 生产 `DB_SYNCHRONIZE` 隐患修复（用户批准「允许」后执行，已上线）
+
+### 背景
+生产 `.env` 与 `.env.local` 都没写 `DB_SYNCHRONIZE`，代码默认值 `'1'` → 实际 `synchronize=true`，
+TypeORM 每次启动按实体反向改表，**会删掉实体里没有的列**（09-22 已记录过该行为）。改由迁移管结构。
+
+### 执行顺序（严格按批准方案，全程可回滚）
+1. **只读盘点**：上传 `audit-schema.cjs`，用与 `app.module.ts` 完全一致的 **30 个实体**建 DataSource
+   （`synchronize:false`），调 `createSchemaBuilder().log()`（TypeORM `enableSqlMemory()`，SQL 只进内存不执行）。
+   结论：**diff = 0 条 SQL** —— 库结构与实体定义完全一致，无「库有实体无」会被删的列，也无缺失列。
+   同时导出基线快照 `cols-before.tsv`/`index-before.tsv`/`tables-before.txt`：33 表 / 425 列 / 51 索引。
+   - `feature_releases_bak_20261202`(3行)、`system_configs_bak_20261203`(34行)、`...b`(36行) 是历史备份表；
+     TypeORM synchronize 不碰非实体表，一直安全。
+   - `sheet_settled_count`/`sheet_settled_credits`/`total_credits` 均在 `comic_projects`。
+2. **回滚点** `rollback/20261207-163354-dbsync/`：两份 env 备份（sha256 `c4ce5d93…`/`a38db21d…`，权限 600）
+   + `db.sql.gz`（46K，用 `--no-tablespaces` 绕开 PROCESS 权限告警，33 张 CREATE TABLE + Dump completed 校验通过）。
+3. **补迁移**：**无需**——两列已存在；`1794140000000-AddComicSheetSettlement.js` 编译产物在生产 dist 且在册，迁移本身幂等。
+4. **改配置**：`set-sync.cjs` 幂等给 `.env` 与 `.env.local` **两份**都写 `DB_SYNCHRONIZE=0`（删旧行→末尾追加，保留 600 权限、CRLF 格式）。
+   用 dotenv 按 `envFilePath:['.env.local','.env']` 顺序复核 → 应用读到 `"0"` → `synchronize=false`。
+5. **重启验收**：`pm2 restart ai-anime-backend --update-env`，restarts **75 → 76**，16:35:10 `Nest application successfully started`，
+   所有路由正常映射，**支付宝 SDK 初始化成功**（新 PID 675257）。
+   - **结构 diff 全为空**：重启后 `cols-after`/`index-after`/`tables-after` 与基线逐字节一致（33/425/51），无任何列被删。
+   - 健康：home 200 / api 401(无 token) / og 200 / 前端 JS 200；error log 最后修改仍 11-06（无新错）。
+   - 端到端 `probe-prod-prompt-sync.cjs` **12/12 PASS**（临时项目 #3 已删，用户 12 积分 100→100）。
+   - 临时目录 `/tmp/audit1207`、`/tmp/probe1207b` 已清理，回滚点保留。
+
+### 结论
+生产现为 `DB_SYNCHRONIZE=0` 且两份 env 一致，表结构显式由迁移管理；未动业务代码/用户数据/前端，无列被删，全流程测试通过。
+后续新增列必须走 `src/migrations` 迁移（本地 `DB_SYNCHRONIZE=1` 不受影响）。
+
 ## 2026-12-07 接断点：人设「中文→英文单人同步」上生产（进行中，SSH 被挡）
 
 ### 已完成（本地）
