@@ -1,5 +1,58 @@
 # 修复日志
 
+## 2026-12-07 接断点：人设「中文→英文单人同步」上生产（进行中，SSH 被挡）
+
+### 已完成（本地）
+- 复核：本地 HEAD `b441d57`、工作区干净；前后端 `tsc` 均绿。
+- 本地后端重拉起后复跑 `probe-prompt-sync.cjs`：**8/8 PASS**（单人 201、落库一致、c2 哨兵一字未动、纯英文、404、老全量接口仍在）。
+- 前端重新 `vite build`（入口 `index-BE624Klz.js`，`ComicStudio-CZm4k_nY.js` 含「按中文重新生成」）；后端 dist 含 `regenerateCharacterPrompt`。
+- 上线包已打包：`%TEMP%\qwenwork\deploy1204\pack2.sh` →
+  `backend-prompt.tar.gz` sha256 `e6244a02…`，`frontend-dist.tar.gz` sha256 `c20c79ca…`。
+- 部署脚本 `deploy-prompt-sync.sh`（先备份 → 预检新接口 → 切 dist/src → pm2 restart → 失败自动回滚 → 前端覆盖式发布保留 google 校验文件）。
+- 生产端到端探针 `probe-prod-prompt-sync.cjs`（10 项：单人同步 + 不误伤 + 401 + estimate + 分格脚本，跑完删临时项目并恢复积分）。
+  注意分格脚本路由是 `POST /:id/script`（不是 `/:id/generate`），且项目需 `outline`。
+
+### 阻塞（需要用户操作）
+- `ssh root@47.121.137.131` **22 端口连接超时**；生产站 443 返回 200；本机出站 22 正常（`github.com:22` 可连）；
+  本机 HTTP 代理也无法 CONNECT 到该 IP:22 → 判定为**服务器侧安全组/ufw 未放行本机出口 IP**。
+- 本机当前出口公网 IP = **`27.47.43.179`**（历史记录里放行过的是 `170.178.173.10`，IP 已变）。
+- 需用户在阿里云控制台放行 `27.47.43.179 → TCP 22`（或告知新的可用连接方式）；放行后我继续部署 + 端到端验证。
+
+### 本轮边界
+- 只切代码，**不动 DB 结构**（`sheet_settled_*` 两列 12-04 已加，无需回填）。
+- `DB_SYNCHRONIZE` 生产隐患列为**下一阶段方案**，本轮不碰，等用户检验批准后另开。
+
+### 生产部署结果（2026-12-07 15:05，用户放行 22 端口后）
+- 回滚点 `rollback/20261207-150555/`（db.sql.gz 46763 B 可解压 + 前后端 dist 归档）。
+- 后端 dist 442 文件切 `dist/src`，`node --check` 全过；pm2 restarts **74 → 75**，
+  `api=401 comic-studio=401 open-gallery=200 bootstrap=1 CannotFind=0 errlog ERROR=0`。
+- 前端覆盖式发布：入口 `index-23UBJyW9.js` → **`index-BE624Klz.js`**，线上 JS 200，
+  `ComicStudio-CZm4k_nY.js` 线上含「按中文重新生成」1 处，`google*.html` 校验文件保留 1 个。
+- ⚠️ 脚本报「支付SDK=0」是**误报**：`tail -150` 窗口被同批日志挤掉。全日志 grep 有 57 条，
+  最近一条 `12/07/2026 3:06:05 PM [PaymentService] 支付宝 SDK 初始化成功`，正常。
+  error log 最后修改仍是 11-06（无新错）。
+
+### 生产端到端验收 12/12 PASS
+`probe-prod-prompt-sync.cjs`（临时项目 #1，跑完已删；用户 12 积分 100 → 100 还原）
+- T0 建项目 / T1 单人接口 201 `source=llm` / T2 纯英文（汉字 0 字母 1217）
+- T3 落库一致 / **T4 c2 哨兵一字未动** / T5 未知人物 404 / T6 老全量接口 201
+- T7 无 token 401 / T8 estimate 200 / T9 分格脚本 201 panels=4 / T10 结算幂等 0→0
+- 实际产出：`deep crimson red silk qipao cheongsam…flame motifs in orange-gold thread…
+  amber-colored translucent hairpin…flame-shaped bronze pendant…flame-shaped birthmark behind her left ear`，
+  遵守人类优先，未画成火做的身体。
+- 探针踩坑：生产 `users.status` 是数字 `1` 不是字符串 `active`，已修正脚本。
+- 分格脚本路由是 `POST /:id/script`（不是 `/:id/generate`），建项目需带 `outline`。
+
+### 生产前端可视化核对（无头 Chrome，只读）
+服务器生成短期 token 写文件（不打印）→ scp 到本地注入 → 打开生产 `/comic-studio/2`。
+结果：人物卡 2、「按中文重新生成」2、年龄 2、性别 2、旧「年龄/性别」0、提示词框 2、**pageerror 0**。
+截图 `%TEMP%\qwenwork\deploy1204\shot-prod.png`。临时项目、token 文件、本地/远端临时文件全部清理。
+
+### 环境备注
+- 本机出口 IP 已变（历史 `170.178.173.10` → 本次 `27.47.43.179`）。
+  本次用户放行后 SSH 恢复；下次若再超时，先查出口 IP 是否又变，别误判为密钥问题。
+- 阿里云 `qwen3.8-max-0902` 仍 403，实际由兜底 provider 出结果（本地/生产一致）。
+
 ## 2026-12-04 人设：中文改完一键同步英文提示词（用户需求）
 
 ### 用户诉求
