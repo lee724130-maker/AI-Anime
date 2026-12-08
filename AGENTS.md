@@ -1,5 +1,38 @@
 # 修复日志
 
+## 2026-12-08 15:10 阶段 2 全量回归 + GitHub 同步 + 生产部署验收（全部完成）
+
+### 1. 全量回归 66/66 PASS
+连跑 2.2 SEO 落地页矩阵 23/23 + 2.3 首单引导 10/10 + 2.5 内容分享 7/7 + 2.4 邀请裂变 26/26。
+UI 三探针在临时目录 `Temp/qwenwork/deploy1207/verify-2.{2,3,5}.cjs`（BASE=127.0.0.1:5201），
+本地需先起 `vite preview --port 5201` + 后端 3000；邀请探针 `tools/invite-probe.cjs` 需后端 3000。
+
+### 2. GitHub 同步（Git Data API 一次提交）
+- 本机 git push 不可用；用 `Temp/qwenwork/deploy1208/sync-github.cjs` 走 api.github.com，凭证从 git credential fill 读，零回显。
+- **重要发现**：远程 HEAD `be5349016911` 虽 message 是阶段1，但 tree 与本地 ff620b1 有 **6 个文件仍是更早版本**
+  （comic-studio 五件 + ComicStudio/index.tsx），历史逐文件同步留下偏差 → 改为「以本地 HEAD 为准逐 blob 比对全量对齐」，
+  共同步 **25 个文件**，`ad171bf17968733f44ed7f258244fd19a5a68ee5`，回读 **401/401 文件与本地 HEAD 完全一致**。
+- 踩坑：① git 中文路径默认转义导致假差异，比较须 `-c core.quotepath=false`；
+  ② `core.autocrlf` 让工作区 LF 与仓库 CRLF 不一致，上传必须 `git cat-file blob <commit>:<path>` 读 git 对象原文，直接读文件会 sha 不符。
+
+### 3. 生产部署（按断点，全绿）
+- 回滚点 `rollback/20261208-150500-pre-stage2/`：两份 env(600) + db.sql.gz(46K) + 前后端 dist 归档，gzip/tar 校验通过。
+- 后端 dist 446 文件放到 `dist/src/`（生产入口 `dist/src/main.js`，本地是 `dist/main.js`，不可直接覆盖根目录）；
+  前端覆盖式发布 `index-BE624Klz.js` → **`index-C4C2Jh2E.js`**。tar 打包上传 md5 两端一致，替换后临时 dist_old 已清。
+- **迁移**：生产 `DB_SYNCHRONIZE=0` 且无 migrations 表（历史迁移也未记录，保持一致不新建），
+  手工执行 `1794150000000-AddUserInvite` 同款 4 条 DDL（幂等吞重复），核对 `invite_code varchar(16) YES` / `invited_by int YES`
+  + 唯一/普通索引各 1。pm2 `restart --update-env` **76→77**，NODE_ENV=production，`DB_SYNCHRONIZE=0` 两份 env 保持。
+- 验收：
+  - 基础 `/` `/open-gallery` `/open-gallery?cat=costume` `/register` `/sitemap.xml` `/og-image.jpg` 全 200，`api/user/profile` 401；
+    sitemap 含 3 条新 cat URL；支付宝 SDK 正常（全日志），error log mtime 仍 10-31 无新错。
+  - 生产邀请端到端 `Temp/qwenwork/deploy1208/prod-invite-probe.cjs` **25/25 PASS**（Redis db5 注入验证码，
+    注册送 100、双方 +50、invited_by 绑定、无效码不发光、重复 409 不重发、小写码归一化发奖；临时用户全清，残留 0）。
+  - 生产 UI 三探针（BASE 改 `https://anime.leesystem.xyz`）**26/26 + 10/10 + 7/7 PASS**，0 JS 错误。
+  - `ai-ops`（独立看板，restarts 1）自行重启、日志正常，与本次部署无关。
+
+### 4. 下一步
+阶段 2「增长破零」全部完成并上线。**阶段 3「体验质量」方案见本轮回复，等用户检验允许后再开工。**
+
 ## 2026-12-07 19:10 阶段 2 代码层全部完成（本地验收通过；生产部署待明天）
 
 > 用户指示「今天到此为止，明天再开展后续工作」。本节记录断点，明天按此继续，不重新摸排。
