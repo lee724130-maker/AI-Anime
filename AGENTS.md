@@ -1,5 +1,41 @@
 # 修复日志
 
+## 2026-12-08 16:35 阶段 4「工程化」完成并上线（用户批准「确认执行阶段4」）—— 四阶段全部收官
+
+### 四项改动（本地单测 79/79 + 全量探针全绿）
+- **4.1 GitHub Actions CI**：新建 `.github/workflows/ci.yml`，三端独立 job（backend tsc + jest、frontend tsc+vite build、admin build），
+  PR/push 触发，npm 缓存，Node 22。只检查不部署。三端命令本地等价验证全绿。修了一个 CI 隐患：新增 spec 在 jest 下能跑但严格 tsc 报 `possibly null`，补 `!` 断言后 CI 才过。
+- **4.2 核心单测补齐**：新增 3 个 spec（friendly-error 映射、agnes-lanes 线路选择、order 状态机幂等），
+  单测 40 → **79**。order spec 需 mock `@nestjs/schedule`（ESM）与正确的 `DistributedLockService` token；
+  markPaid 加积分走 queryBuilder.execute 而非 manager.query，测试据此调整。
+- **4.3 前端体积优化**：vite manualChunks 把 axios/zustand 拆为 `http-state` chunk，`api` 226KB → 185KB。
+  icons 328KB 是 antd icons 全量，第三方库无法再安全细拆，保留。UI 回归 25/10/7 全绿。
+- **4.4 生产定时备份 + 告警兜底**：
+  - 发现生产已有宝塔每日 04:00 全库备份但只留 3 份、失败无人知晓 → 不重复造轮子，补项目级脚本 `scripts/backup-mysql.sh`：
+    04:30 跑、独立快照留 30 天、gzip + ≥20 张表校验、密码只从 .env 读（600）、`-h127.0.0.1` + `--no-tablespaces`。
+  - 新增 `NotifyController`（`POST /api/internal/backup-alert`）：仅本机回环 + `BACKUP_ALERT_KEY` 定时安全比较，走 notify.alert。
+  - **告警双通道**：内部接口不可用时，脚本用 python3 + smtplib 直连 SMTP 发信兜底（后端挂掉时仍能告警）。
+  - 生产已生成密钥（.env 600）、加 cron、真实跑通一次：48K / 32 张表 / gzip OK / 过期清理正常。
+
+### 验证与部署
+- 本地：单测 79/79；阶段2探针 25+10+7+26、阶段3 25、备份告警 5，全绿。
+- 提交本地 `230aaa9` / GitHub `e0702fe`（413/413 文件一致）。
+- 回滚点 `rollback/20261208-163000-pre-stage4`（两份 env 600 + 数据库 + 前后端 dist，gzip 校验通过）。
+- 生产无 DB 结构变更；前端 `index-C4C2Jh2E.js` → `index-BmviiqR5.js`，后端 dist 461 文件；pm2 restarts 78→79。
+- 验收：告警接口 401/401/201、5 路由全 200、errlog 仍停在 10-31；
+  生产 UI 三探针 27+10+7、邀请 25/25、阶段3 7/7；前端新构建 0 pageerror。临时产物全清，cron 在册，备份快照 1 份。
+
+### 四阶段整体交付（阶段1止血清障 → 阶段4工程化，全部完成并上线）
+
+| 阶段 | 主题 | 核心产出 | 生产状态 |
+|---|---|---|---|
+| 1 | 止血清障 | 清理明文密钥备份表、nginx soft-404、admin 系统日志页 | 已上线 |
+| 2 | 增长破零 | SEO 落地页矩阵、首单引导、内容分享、邀请裂变 | 已上线 |
+| 3 | 体验质量 | 提示词版本化+故障告警、排队进度、错误中文化、失败可诊断 | 已上线 |
+| 4 | 工程化 | CI 门禁、79 单测、前端拆包、定时备份+告警兜底 | 已上线 |
+
+**里程碑**：GitHub Actions CI 已就位，后续 PR 自动做三端类型检查/构建/测试。四阶段原计划全部交付完毕。
+
 ## 2026-12-08 15:50 阶段 3「体验质量」完成并上线（用户批准「按优先级开展工作」）
 
 ### 四项改动（本地探针 25/25 + 阶段2回归 23/10/7/26 全绿）
