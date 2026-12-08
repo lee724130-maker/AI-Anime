@@ -145,6 +145,18 @@
 .auth-strength__seg[data-on="1"] { background: var(--st-color, var(--primary)); }
 .auth-strength__label { font-size: var(--fs-sm); margin-top: 5px; font-weight: 560; color: var(--st-color, var(--text-muted)); }
 
+/* ---------- 阶段2 邀请码 ---------- */
+.auth-invite-hint {
+  margin: -4px 0 var(--sp-3);
+  padding: 8px 12px;
+  font-size: var(--fs-sm);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--line));
+  border-radius: var(--r-md);
+}
+.auth-invite-label { color: var(--text-secondary) !important; font-size: var(--fs-sm) !important; font-weight: 500 !important; }
+
 /* ---------- 浅色 / 暗色补层级 ---------- */
 [data-theme=light] .auth-card { border-color: #e2e7f2; box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 24px 56px -28px rgba(16, 24, 40, .3); }
 [data-theme=dark] .auth-card { border-color: var(--line-strong); box-shadow: var(--shadow-3), inset 0 1px 0 rgba(255, 255, 255, .05); }

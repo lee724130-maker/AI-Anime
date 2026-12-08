@@ -1,0 +1,55 @@
+/* 新用户首单引导卡（阶段2 · 2.3）作用域 .first-guide，避免影响首页既有样式 */
+.first-guide {
+  margin: 0 0 24px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+  border-radius: 14px;
+  background: var(--card, rgba(255, 255, 255, 0.6));
+}
+.first-guide__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.first-guide__badge { margin-right: 10px; }
+.first-guide__title { font-size: 15px; font-weight: 500; color: var(--foreground, #1f1f1f); }
+.first-guide__close { color: var(--muted-foreground, #8c8c8c); }
+.first-guide__steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.first-guide__step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 14px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+  border-radius: 10px;
+  background: var(--background, transparent);
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.first-guide__step:hover { border-color: var(--primary, #1677ff); transform: translateY(-2px); }
+.first-guide__step.is-done { opacity: 0.72; }
+.first-guide__num {
+  flex: 0 0 auto;
+  width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  background: var(--secondary, rgba(0, 0, 0, 0.04));
+  color: var(--muted-foreground, #8c8c8c);
+  font-size: 12px;
+}
+.first-guide__step.is-done .first-guide__num { color: var(--status-success, #52c41a); }
+.first-guide__icon { flex: 0 0 auto; font-size: 20px; color: var(--primary, #1677ff); }
+.first-guide__body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.first-guide__step-title { font-size: 13px; font-weight: 500; color: var(--foreground, #1f1f1f); }
+.first-guide__step-desc { font-size: 12px; line-height: 1.5; color: var(--muted-foreground, #8c8c8c); }
+.first-guide__arrow { flex: 0 0 auto; margin-left: auto; color: var(--muted-foreground, #8c8c8c); font-size: 11px; }
+@media (max-width: 900px) {
+  .first-guide__steps { grid-template-columns: 1fr; }
+}

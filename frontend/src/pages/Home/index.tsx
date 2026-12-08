@@ -6,10 +6,11 @@ import {
   AppstoreOutlined, UnorderedListOutlined, HistoryOutlined, UserOutlined,
   SketchOutlined, FireOutlined, FileTextOutlined,
   PlusOutlined, SearchOutlined, PlayCircleOutlined, TrophyOutlined,
-  GiftOutlined, RocketOutlined, CheckOutlined,
+  GiftOutlined, RocketOutlined, CheckOutlined, ShareAltOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '../../stores/authStore';
 import UserLayout from '../../components/UserLayout';
+import FirstStepGuide from './FirstStepGuide';
 import api from '../../services/api';
 
 const { Text } = Typography;
@@ -230,6 +231,17 @@ export default function HomePage() {
   }, [showcase, showcaseTab]);
   const showcaseLabel = (key: string) => showcaseTabs.find((t) => t.key === key)?.label || key;
 
+  /** 2.5 分享作品：复制带 SEO 元信息的链接（og 标签由 SeoHead 按 query 生成） */
+  const shareWork = async (w: ShowcaseWork) => {
+    const url = `${window.location.origin}/?work=${w.id}&t=${encodeURIComponent(w.title)}&a=${encodeURIComponent(w.author_name || '匿名创作者')}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success('作品分享链接已复制');
+    } catch {
+      Modal.info({ title: '复制分享链接', content: url });
+    }
+  };
+
   // LibTV 工具小卡行：4 个统计入口 + 4 个功能入口
   const features: FeatureEntry[] = summary ? [
     { label: '短剧项目', href: '/drama', icon: <VideoCameraOutlined /> },
@@ -340,6 +352,11 @@ export default function HomePage() {
             ))}
           </div>
         </section>
+
+        {/* ───── ②-b 新用户首单引导（阶段2 · 2.3）：无任何生成/项目才显示，组件内部记住跳过状态 ───── */}
+        {summary && summary.totalGenerations === 0 && summary.projectStats?.total === 0 && (
+          <FirstStepGuide />
+        )}
 
         {/* ───── ③ A：限时活动（单个满宽 banner；接口失败/无 banner 活动整块隐藏） ───── */}
         {mainAct && (
@@ -601,6 +618,12 @@ export default function HomePage() {
                             {w.duration ? ` · ${w.duration}s` : ''}
                           </span>
                         </span>
+                      </span>
+                      <span className="ltv-show-share" role="button" tabIndex={0} aria-label="分享作品"
+                        title="复制分享链接"
+                        onClick={(e) => { e.stopPropagation(); shareWork(w); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); shareWork(w); } }}>
+                        <ShareAltOutlined />
                       </span>
                     </span>
                   </button>

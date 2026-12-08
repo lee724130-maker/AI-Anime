@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Form, Input, Button, Typography, message } from 'antd';
 import api from '../../services/api';
 import './auth.css';   // 与登录页共用样式（作用域 .auth-page）
@@ -28,9 +28,16 @@ export default function RegisterPage() {
   const [countdown, setCountdown] = useState(0);
   const [form] = Form.useForm();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 阶段2 邀请裂变：从 /register?invite=XXXX 读邀请码，自动带入表单（无效码由后端忽略，不阻断注册）
+  const inviteFromUrl = (searchParams.get('invite') || '').trim().toUpperCase().slice(0, 16);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const passwordValue = Form.useWatch('password', form) || '';
   const strength = useMemo(() => passwordStrength(passwordValue), [passwordValue]);
+
+  useEffect(() => {
+    if (inviteFromUrl) form.setFieldsValue({ invite_code: inviteFromUrl });
+  }, [form, inviteFromUrl]);
 
   useEffect(() => {
     return () => {
@@ -76,10 +83,15 @@ export default function RegisterPage() {
     email: string;
     code: string;
     password: string;
+    invite_code?: string;
   }) => {
     setLoading(true);
     try {
-      await api.post('/api/auth/register', values);
+      const payload = {
+        ...values,
+        invite_code: (values.invite_code || '').trim().toUpperCase() || undefined,
+      };
+      await api.post('/api/auth/register', payload);
       message.success('注册成功，请登录');
       navigate('/login', { replace: true });
     } catch (err: any) {
@@ -128,6 +140,16 @@ export default function RegisterPage() {
                 <div className="auth-strength__label">密码强度：{strength.label}</div>
               </div>
             )}
+            {inviteFromUrl && (
+              <div className="auth-invite-hint">好友邀请码已填入，注册成功后双方各得 50 积分</div>
+            )}
+            <Form.Item
+              name="invite_code"
+              label={<Text className="auth-invite-label">邀请码（选填）</Text>}
+              extra="有好友邀请码才填，没有可直接留空"
+            >
+              <Input placeholder="邀请码" maxLength={16} style={{ textTransform: 'uppercase' }} />
+            </Form.Item>
             <Form.Item style={{ marginBottom: 0 }}>
               <Button type="primary" htmlType="submit" loading={loading} block className="auth-btn-submit">
                 注册

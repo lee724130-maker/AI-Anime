@@ -4,6 +4,7 @@ import { Typography, Button, Avatar, Tag, message } from 'antd';
 import {
   ArrowLeftOutlined, WalletOutlined, UserOutlined, ThunderboltOutlined,
   CalendarOutlined, PhoneOutlined, MailOutlined, CrownOutlined, LogoutOutlined,
+  GiftOutlined, CopyOutlined,
 } from '@ant-design/icons';
 import api from '../../services/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -21,12 +22,20 @@ interface Profile {
   created_at: string;
 }
 
+interface InviteInfo {
+  invite_code: string | null;
+  invited_count: number;
+  reward: number;
+  share_url: string | null;
+}
+
 /* 文案与数据映射另建小函数（规范 §二·容器层职责），呈现口径统一、逻辑零改动 */
 const roleMeta = (r?: string) => (r === 'admin' ? { color: 'purple', label: '管理员' } : { color: 'blue', label: '普通用户' });
 const joinedOf = (s?: string) => (s ? new Date(s).toLocaleDateString('zh-CN') : '-');
 
 export default function UserPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [invite, setInvite] = useState<InviteInfo | null>(null);
   const navigate = useNavigate();
   const { user, logout, refreshUser } = useAuthStore();
 
@@ -37,7 +46,28 @@ export default function UserPage() {
         refreshUser();
       })
       .catch(() => navigate('/login'));
+    // 阶段2 邀请裂变：邀请信息失败不影响个人中心主流程
+    api.get('/api/user/invite').then(({ data }) => setInvite(data)).catch(() => setInvite(null));
   }, [navigate, refreshUser]);
+
+  const copyInvite = async () => {
+    if (!invite?.share_url) {
+      message.warning('邀请码暂不可用');
+      return;
+    }
+    const url = `${window.location.origin}${invite.share_url}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    message.success('邀请链接已复制，发给好友吧');
+  };
 
   const handleLogout = () => {
     logout();
@@ -107,6 +137,26 @@ export default function UserPage() {
             </dl>
           )}
         </section>
+
+        {/* 阶段2 邀请裂变：邀请码 + 已邀请人数 + 一键复制 */}
+        {invite && (
+          <section className="user-invite">
+            <div className="user-invite__head">
+              <span className="user-invite__title"><GiftOutlined />邀请好友，双方各得 {invite.reward} 积分</span>
+              <Tag color="gold">已邀请 {invite.invited_count} 人</Tag>
+            </div>
+            <div className="user-invite__body">
+              <div className="user-invite__code">
+                <span className="user-invite__label">我的邀请码</span>
+                <strong className="user-invite__value">{invite.invite_code || '-'}</strong>
+              </div>
+              <Button type="primary" icon={<CopyOutlined />} onClick={copyInvite} disabled={!invite.share_url}>
+                复制邀请链接
+              </Button>
+            </div>
+            <p className="user-invite__tip">好友通过链接注册成功后，你和好友各获得 {invite.reward} 积分；每个账号仅结算一次。</p>
+          </section>
+        )}
 
         {/* 快捷块：antd Statistic 卡 → 令牌卡（数据与跳转不变） */}
         <div className="user-stats">

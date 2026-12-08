@@ -299,6 +299,9 @@ to{opacity:1;transform:translateY(0)}
 .ltv-show-meta{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}
 .ltv-chip{flex-shrink:0;margin:0!important;padding:0 8px!important;border:none!important;border-radius:999px!important;font-size:10px!important;line-height:18px!important}
 .ltv-show-sub{min-width:0;font-size:12px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 2.5 作品分享按钮：不触发卡片播放 */
+.ltv-show-share{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-top:1px;border-radius:6px;color:var(--text-muted);font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.ltv-show-share:hover{background:var(--bg-tertiary);color:var(--primary,#1677ff)}
 /* B：优秀作品展（非吸顶，仅普通间距 + hover 播放浮层） */
 .ltv-showcase{margin-top:24px}
 .ltv-showcase-tabs{margin-top:2px}
