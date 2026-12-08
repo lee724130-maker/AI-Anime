@@ -330,7 +330,7 @@ export default function HomePage() {
       <div className="ltv-page">
         {/* ───── ① LibTV 创建卡：点阵底 + 居中加号按钮 ───── */}
         <section className="ltv-hero">
-          <button type="button" className="ltv-create" onClick={() => navigate('/generate')}>
+          <button type="button" className="ltv-create" onClick={() => navigate('/canvas')}>
             <span className="ltv-create-plus">
               <svg width="19" height="19" viewBox="0 0 20.13 20.13" aria-hidden="true" focusable="false">
                 <path

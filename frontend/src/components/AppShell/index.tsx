@@ -73,10 +73,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
     </div>
   );
 
-  // LibTV 黑色主按钮「＋ 开始创作」→ /generate（纯导航入口）
+  // LibTV 黑色主按钮「＋ 开始创作」→ /canvas（纯导航入口；画布是视频/图片创作统一入口）
   const createBtn = (
     <div
-      onClick={() => go('/generate')}
+      onClick={() => go('/canvas')}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
         height: 38, borderRadius: 10, cursor: 'pointer',
