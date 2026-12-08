@@ -1,5 +1,41 @@
 # 修复日志
 
+## 2026-12-08 15:50 阶段 3「体验质量」完成并上线（用户批准「按优先级开展工作」）
+
+### 四项改动（本地探针 25/25 + 阶段2回归 23/10/7/26 全绿）
+- **3.1 提示词稳定性**：
+  - Agnes 线路故障转移成功与全部失败两处补 `notify.alert`（此前只有 warn 日志，故障无人知晓）；
+    内容安全 `noRetry` 仍不换线路，语义不变。
+  - 提示词模板版本化：新表 `prompt_template_versions` + 实体 + 迁移 `1794160000000`，
+    admin update/delete/restore 前自动存快照，新增 `GET /:id/versions` 与 `POST /:id/restore/:versionId`。
+    ⚠️ 坑：`PromptTemplateService` 被 Script/Drama/ComicStudio 三模块各自注册且只 forFeature 了 PromptTemplate，
+    新版注入版本 repo 会导致这些模块启动报 `PromptTemplateVersionRepository` 找不到 →
+    用 `@Optional() @InjectRepository(...)` + 空值保护解决（只读上下文不存快照）。
+- **3.2 生成进度细化**：`getQueueStatus()` + 位次维护（`pendingTaskIds`/`activeTaskIds`），
+  `GET /api/generate/queue-status?taskId=`，前端 pending 卡片显示「槽位占用 + 前面 N 个任务 + 预计分钟」。
+- **3.3 错误文案中文化**：新工具 `common/utils/friendly-error.ts`，10 条规则覆盖额度/超时/内容审核/
+  模型未开通/鉴权/网络/解析等；generate 4 处失败写 error_msg 改为 `friendlyMessage(err)`，
+  已中文错误（如 🚫 额度用完）直接认领不二次翻译。
+- **3.4 失败可诊断**：`generation_tasks.error_code varchar(40)` + 迁移 `1794160000001`；
+  失败时写码（4 处 catch + 孤儿任务 ORPHAN）；`finalizeTask` 的显式 UPDATE 字段列表补 error_code（否则写不进库）；
+  前端失败卡片显示错误码 + 建议操作，**并修掉写死「积分已退还」的 bug**——
+  现按 `credit_cost`/`credits_charged` 显示真实退款状态（延迟计费任务不退款）。
+
+### 提交与部署
+- 本地 `30d0f5a`（14 文件 +541/-10），GitHub `d1c71b6`（VERIFY_OK 406/406）。
+- 回滚点 `rollback/20261208-155000-pre-stage3/`（两份 env 600 + db.sql.gz + 前后端 dist，gzip 校验通过）。
+- 后端 dist 458 文件放 `dist/src/`，前端 `index-C4C2Jh2E.js` → `index-DxuJtLOD.js`。
+  生产执行两条迁移：建 `prompt_template_versions`（含索引）、加 `generation_tasks.error_code`；
+  pm2 restarts 77→78，`DB_SYNCHRONIZE=0` 保持。
+- 生产验收：基础 5 路由 200 / api 401 / queue-status 401；
+  生产阶段3探针 7/7（表/列/索引 + queue-status 200 字段正确）；
+  邀请回归 25/25；前端新入口 0 pageerror；error log mtime 仍 11-06 无新错（pm2 历史 `@nestjs/schedule` 报错是 11-06 残留）。
+- 踩坑：① 本地 `@Column({length})` 未写 `type:'varchar'` → TypeORM 报 `DataTypeNotSupportedError: Object`，补 type 即可；
+  ② 重启后立即 curl 得到 502 是启动窗口，等待 uptime>5s 后 api=401 正常。
+
+### 下一阶段
+阶段 4「工程化升级」（CI/单测/体积/定时备份）方案待输出，等用户检验允许后再开工。
+
 ## 2026-12-08 15:10 阶段 2 全量回归 + GitHub 同步 + 生产部署验收（全部完成）
 
 ### 1. 全量回归 66/66 PASS
