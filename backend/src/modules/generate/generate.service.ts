@@ -6,6 +6,7 @@ import { FFmpegUtil } from '../../utils/ffmpeg.util';
 import { ModelConfigService } from '../admin/model-config.service';
 import { CreditsService } from '../credits/credits.service';
 import { downloadToFile, resolveSafeStaticPath, assertSafeRemoteUrl } from '../../common/utils/safe-download.util';
+import { friendlyMessage, toFriendlyError } from '../../common/utils/friendly-error';
 import { MediaFile } from '../media/media-file.entity';
 import { GenerationTask } from '../task/generation-task.entity';
 import { User } from '../user/user.entity';
@@ -27,6 +28,10 @@ export class GenerateService implements OnModuleDestroy {
   private maxConcurrent = 3;
   private active = 0;
   private pending: Array<() => void> = [];
+  /** 阶段3 3.2：与 pending 一一对应的 taskId，用于排队位次展示（不改造队列执行逻辑） */
+  private pendingTaskIds: Array<number | undefined> = [];
+  /** 阶段3 3.2：正在执行的 taskId，用于「你的任务已开始」判定 */
+  private activeTaskIds = new Set<number>();
 
   /**
    * 执行体心跳：/generate 是进程内队列、任务不落 Bull，所以「进程没了」这件事在 DB 里
@@ -102,14 +107,17 @@ export class GenerateService implements OnModuleDestroy {
       const stopHeartbeat = this.startHeartbeat(taskId);
       const job = () => {
         this.active++;
+        if (taskId) this.activeTaskIds.add(taskId);
         this.logger.log(`[gen-queue] 开始执行 active=${this.active} pending=${this.pending.length}`);
         fn().then(resolve, reject).finally(() => {
           stopHeartbeat();
           this.active--;
+          if (taskId) this.activeTaskIds.delete(taskId);
           this.drain();
         });
       };
       this.pending.push(job);
+      this.pendingTaskIds.push(taskId);
       this.drain();
     });
   }
@@ -117,8 +125,36 @@ export class GenerateService implements OnModuleDestroy {
   private drain() {
     while (this.active < this.maxConcurrent && this.pending.length > 0) {
       const job = this.pending.shift()!;
+      this.pendingTaskIds.shift();
       job();
     }
+  }
+
+  /**
+   * 阶段3 3.2：队列状态（供前端把「排队等待中」变成可感知的位次与预计时长）。
+   * 只读，不影响调度。estimateMinutes 用保守值 4 分钟/任务（Agnes 单账号约 4~5 分钟/张）。
+   */
+  getQueueStatus() {
+    const MINUTES_PER_TASK = 4;
+    return {
+      active: this.active,
+      pending: this.pending.length,
+      maxConcurrent: this.maxConcurrent,
+      estimateMinutesPerTask: MINUTES_PER_TASK,
+      // 前面还有多少任务 = 正在执行占满的余量 + 排在自己前面的数量（粗估）
+      roughlyWaitMinutes: this.pending.length * MINUTES_PER_TASK,
+    };
+  }
+
+  /** 某任务当前的排队位次（0 = 不在排队，可能在运行中或已结束） */
+  getTaskQueuePosition(taskId: number): number {
+    const idx = this.pendingTaskIds.indexOf(taskId);
+    return idx < 0 ? 0 : idx + 1;
+  }
+
+  /** 某任务是否正在执行（阶段3 3.2：排队卡片据此显示「已开始」） */
+  isTaskRunning(taskId: number): boolean {
+    return this.activeTaskIds.has(taskId);
   }
 
   /**
@@ -178,6 +214,7 @@ export class GenerateService implements OnModuleDestroy {
         status: task.status,
         output_data: task.output_data,
         error_msg: task.error_msg ?? null,
+        error_code: task.error_code ?? null,
         credits_charged: task.credits_charged,
         completed_at: task.completed_at ?? null,
       },
@@ -435,7 +472,8 @@ export class GenerateService implements OnModuleDestroy {
       this.logger.log(`任务 ${task.id} 图片生图片完成`);
     } catch (err: any) {
       task.status = 'failed';
-      task.error_msg = err.message;
+      task.error_msg = friendlyMessage(err);
+      task.error_code = toFriendlyError(err).code;
       task.completed_at = new Date();
       if (task.credit_cost > 0 && !task.credits_charged) {
         await this.creditsService.refund(task.user_id, task.credit_cost, `gen_i2i_${task.id}`);
@@ -607,7 +645,8 @@ export class GenerateService implements OnModuleDestroy {
       this.logger.log(`任务 ${task.id} 文生图完成`);
     } catch (err: any) {
       task.status = 'failed';
-      task.error_msg = err.message;
+      task.error_msg = friendlyMessage(err);
+      task.error_code = toFriendlyError(err).code;
       task.completed_at = new Date();
       if (task.credit_cost > 0 && !task.credits_charged) {
         await this.creditsService.refund(task.user_id, task.credit_cost, `gen_t2i_${task.id}`);
@@ -755,7 +794,8 @@ export class GenerateService implements OnModuleDestroy {
       });
     } catch (err: any) {
       task.status = 'failed';
-      task.error_msg = err.message;
+      task.error_msg = friendlyMessage(err);
+      task.error_code = toFriendlyError(err).code;
       task.completed_at = new Date();
       if (task.credit_cost > 0 && !task.credits_charged) {
         await this.creditsService.refund(task.user_id, task.credit_cost, `gen_t2v_${task.id}`);
@@ -911,7 +951,8 @@ export class GenerateService implements OnModuleDestroy {
       });
     } catch (err: any) {
       task.status = 'failed';
-      task.error_msg = err.message;
+      task.error_msg = friendlyMessage(err);
+      task.error_code = toFriendlyError(err).code;
       task.completed_at = new Date();
       if (task.credit_cost > 0 && !task.credits_charged) {
         await this.creditsService.refund(task.user_id, task.credit_cost, `gen_i2v_${task.id}`);

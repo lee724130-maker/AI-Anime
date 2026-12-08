@@ -47,6 +47,10 @@ export class GenerationTask {
   @Column({ name: 'error_msg', type: 'text', nullable: true })
   error_msg: string;
 
+  /** 阶段3 3.4：机器可读错误码（CONTENT_FILTER/QUOTA_EXHAUSTED/...），供失败卡片展示与诊断 */
+  @Column({ name: 'error_code', type: 'varchar', length: 40, nullable: true })
+  error_code: string | null;
+
   @Column({ name: 'credit_cost', type: 'int', default: 0 })
   credit_cost: number;
 

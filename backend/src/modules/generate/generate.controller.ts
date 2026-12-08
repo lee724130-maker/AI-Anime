@@ -11,6 +11,18 @@ export class GenerateController {
     private readonly aiService: AIServiceUtil,
   ) {}
 
+  /** 阶段3 3.2：队列状态（排队位次/预计时长），前端据此显示真实进度而非静态文案 */
+  @Get('queue-status')
+  queueStatus(@Query('taskId') taskId?: string) {
+    const status = this.generateService.getQueueStatus();
+    const id = taskId ? Number(taskId) : NaN;
+    return {
+      ...status,
+      myPosition: Number.isFinite(id) ? this.generateService.getTaskQueuePosition(id) : 0,
+      isRunning: Number.isFinite(id) ? this.generateService.isTaskRunning(id) : false,
+    };
+  }
+
   @Post('text-to-image')
   textToImage(@Req() req, @Body() body: {
     prompt: string;

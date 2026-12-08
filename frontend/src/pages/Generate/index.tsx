@@ -135,6 +135,8 @@ export default function GeneratePage() {
   const [planLoading, setPlanLoading] = useState(false);
   const [creditRules, setCreditRules] = useState<any>(null);
   const [voiceList, setVoiceList] = useState<any[]>([]);
+  // 阶段3 3.2：队列状态，用于把「排队等待中」变成可感知的位次与预计时长
+  const [queueStatus, setQueueStatus] = useState<{ active: number; pending: number; maxConcurrent: number; estimateMinutesPerTask: number; roughlyWaitMinutes: number } | null>(null);
 
   const voiceOptions = voiceList.map((v: any) => ({
     // 星予（qwen-audio TTS）为推荐默认音色（2026-10-21 拍板）
@@ -214,7 +216,10 @@ export default function GeneratePage() {
     const tick = async () => {
       if (stopped || inflight) return;
       inflight = true;
-      try { await fetchHistory(); } catch { /* ignore */ }
+      try {
+        await fetchHistory();
+        api.get('/api/generate/queue-status').then(({ data }) => setQueueStatus(data)).catch(() => undefined);
+      } catch { /* ignore */ }
       finally {
         inflight = false;
         if (!stopped) timer = setTimeout(tick, 3000);
@@ -1008,9 +1013,16 @@ export default function GeneratePage() {
   const renderResultPage = (page: any) => {
     const task = page.task;
     if (task.status === 'pending') {
+      // 阶段3 3.2：用队列状态给出位次与预计时长，避免用户对着静态文案干等
+      const ahead = queueStatus ? Math.max(0, queueStatus.pending - 1) : 0;
+      const wait = queueStatus ? ahead * queueStatus.estimateMinutesPerTask : 0;
+      const detail = queueStatus
+        ? `当前 ${queueStatus.active}/${queueStatus.maxConcurrent} 个生成槽位占用，前面约 ${ahead} 个任务` +
+          (wait > 0 ? `，预计 ${wait} 分钟左右` : '，即将开始')
+        : '稍后自动开始生成…';
       return (
         <div style={{ textAlign: 'center', padding: '30px 0', color: 'var(--text-muted)' }}>
-          <LoadingOutlined style={{ fontSize: 22, marginRight: 8 }} />排队等待中，稍后自动开始生成…
+          <LoadingOutlined style={{ fontSize: 22, marginRight: 8 }} />排队等待中，{detail}
         </div>
       );
     }
@@ -1026,6 +1038,25 @@ export default function GeneratePage() {
       );
     }
     if (task.status === 'failed') {
+      // 阶段3 3.4：退款状态按真实字段判定，不再写死「积分已退还」（延迟计费/零成本任务不退款）
+      const noCharge = !task.credit_cost || Number(task.credit_cost) === 0;
+      const refundText = noCharge
+        ? '本次未产生积分扣费'
+        : task.credits_charged
+          ? '已扣积分已退还，可以重新生成'
+          : '积分退还处理中，若未到账请联系管理员';
+      // 阶段3 3.3：错误码映射到建议操作
+      const suggestions: Record<string, string> = {
+        CONTENT_FILTER: '请调整提示词，去掉敏感描述后重试。',
+        QUOTA_EXHAUSTED: '稍后再试，或换个模型。',
+        MODEL_NOT_OPEN: '请换一个可用模型。',
+        TIMEOUT: '网络较慢，请重试。',
+        SERVICE_UNAVAILABLE: '服务恢复中，请稍后重试。',
+        NETWORK_ERROR: '检查网络后重试。',
+        PARSE_ERROR: '请简化提示词后重试。',
+        ORPHAN: '服务中断，直接重试即可。',
+      };
+      const suggestion = suggestions[task.error_code] || '';
       return (
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
           <Alert
@@ -1034,9 +1065,15 @@ export default function GeneratePage() {
             message="模型生成失败"
             description={
               <>
-                <div>积分已退还，可以重新生成</div>
+                <div>{refundText}</div>
                 {task.error_msg && (
                   <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{task.error_msg}</div>
+                )}
+                {suggestion && (
+                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)' }}>建议：{suggestion}</div>
+                )}
+                {task.error_code && (
+                  <div style={{ marginTop: 4, fontSize: 11, color: 'var(--text-muted)' }}>错误码：{task.error_code}</div>
                 )}
               </>
             }
