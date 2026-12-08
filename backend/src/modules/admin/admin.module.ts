@@ -5,6 +5,7 @@ import { AdminLog } from './admin-log.entity';
 import { ModelConfig } from './model-config.entity';
 import { AdminNotification } from './admin-notification.entity';
 import { PromptTemplate } from './prompt-template.entity';
+import { PromptTemplateVersion } from './prompt-template-version.entity';
 import { User } from '../user/user.entity';
 import { Script } from '../script/script.entity';
 import { Character } from '../character/character.entity';
@@ -26,7 +27,7 @@ import { ReleaseAdminService } from './release-admin.service';
 import { FFmpegUtil } from '../../utils/ffmpeg.util';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([SystemConfig, AdminLog, ModelConfig, AdminNotification, PromptTemplate, User, Script, Character, VideoTask, GenerationTask, Order, ShowcaseWork, Activity, FeatureRelease])],
+  imports: [TypeOrmModule.forFeature([SystemConfig, AdminLog, ModelConfig, AdminNotification, PromptTemplate, PromptTemplateVersion, User, Script, Character, VideoTask, GenerationTask, Order, ShowcaseWork, Activity, FeatureRelease])],
   controllers: [AdminController],
   // FFmpegUtil 在此直接注册（UtilsModule 反向依赖 AdminModule，不能 import 否则循环依赖；实例无状态）
   providers: [AdminService, AdminNotificationService, AdminNotificationGateway, ModelConfigService, PromptTemplateService, ShowcaseAdminService, ActivityAdminService, ReleaseAdminService, FFmpegUtil],

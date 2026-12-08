@@ -205,6 +205,25 @@ export class AdminController {
     return this.promptTemplateService.find(provider, capability);
   }
 
+  // 阶段3 3.1：版本历史与回滚（放在 :id 之前，避免被路由参数吞掉）
+  @Get('prompt-templates/:id/versions')
+  @Roles('admin')
+  getPromptTemplateVersions(@Param('id', ParseIntPipe) id: number) {
+    return this.promptTemplateService.listVersions(id);
+  }
+
+  @Post('prompt-templates/:id/restore/:versionId')
+  @Roles('admin')
+  async restorePromptTemplate(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('versionId', ParseIntPipe) versionId: number,
+    @Req() req,
+  ) {
+    const result = await this.promptTemplateService.restore(id, versionId);
+    await this.adminService.log(req.user.id, '回滚提示词模板', `模板ID: ${id}, 版本: ${versionId}`, 'prompt_template', id);
+    return result;
+  }
+
   @Get('prompt-templates/:id')
   @Roles('admin')
   getPromptTemplate(@Param('id', ParseIntPipe) id: number) {

@@ -84,6 +84,7 @@ export class TaskRecoveryService implements OnApplicationBootstrap {
           {
             status: 'failed',
             error_msg: ORPHAN_ERROR_MSG,
+            error_code: 'ORPHAN',
             completed_at: new Date(),
             heartbeat_at: new Date(),
           },

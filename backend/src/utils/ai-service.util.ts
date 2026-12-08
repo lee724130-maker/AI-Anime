@@ -966,13 +966,24 @@ export class AIServiceUtil {
     }
 
     let lastError: any;
+    let failedLanes: string[] = [];
     for (const lane of order) {
       this.agnesLanePending.set(lane.id, this.lanePending(lane.id) + 1);
       try {
-        return await this.withAgnesSerial(lane.id, () => this.generateImageWithAgnesImpl(lane, options));
+        const result = await this.withAgnesSerial(lane.id, () => this.generateImageWithAgnesImpl(lane, options));
+        // 阶段3 3.1：故障转移成功也告警一次（提醒运维某条线路已不稳），但节流由 alert 内部处理
+        if (failedLanes.length) {
+          void this.notify.alert(
+            'agnes-lane-failover',
+            `Agnes 线路故障转移成功（${failedLanes.join('、')} → ${lane.label}）`,
+            `前 ${failedLanes.length} 条线路失败，最终由 ${lane.label} 出图。请检查失败线路的额度/鉴权/网络。`,
+          );
+        }
+        return result;
       } catch (err: any) {
         lastError = err;
         if (err?.noRetry) throw err; // 内容安全：不换线路，直接上抛
+        failedLanes.push(lane.label);
         if (lane !== order[order.length - 1]) {
           // 还有下一条可试 → 把刚失败的线路短暂冷却，避免下个任务又撞上
           this.cooldownProvider(`agnes-lane:${lane.id}`, 30_000);
@@ -984,6 +995,13 @@ export class AIServiceUtil {
         else this.agnesLanePending.delete(lane.id);
       }
     }
+    // 阶段3 3.1：所有线路都失败 → 运维告警。此前只有 warn 日志，故障无人知晓。
+    void this.notify.alert(
+      'agnes-all-lanes-failed',
+      'Agnes 全部线路生图失败',
+      `${failedLanes.length} 条线路依次失败：${failedLanes.join('、') || '无可用线路'}。` +
+      `最后错误：${String(lastError?.message || lastError).slice(0, 300)}。用户侧会看到生成失败。`,
+    );
     throw lastError || new Error('Agnes 无可用线路');
   }
 
