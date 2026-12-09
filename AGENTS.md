@@ -22,6 +22,20 @@
 - 产物：`Temp/qwenwork/studio1209/consistency/index.html`（对照页）+ `reference.jpg` + `variant-cyberpunk.png` / `variant-courtyard.png` / `variant-anime-action.png`。
 - 结论：换场景 / 换景别一致性稳定；换画风 + 复杂动作时身份仍可辨但画风控制有限。可作为路线 C 基础，**不是 LoRA**。
 
+## 2026-12-09 17:10 修复本地图生图/参考图一致性 ffmpeg ENOENT（本地已提交）
+> 用户在 generate 参考图一致性模式放 3 张图后报错：`spawn D:\AI-Anime\backend\tools\ffmpeg\ffmpeg.exe ENOENT`（积分已正常退还）。这是本地 Windows 环境问题，非模式代码问题，但会阻塞测试。
+
+### 根因与修复（本地 commit `dd577a3`，2 文件 +7/-7）
+- **根因**：`generate.service.prepareReferenceImages`（图生图参考图压缩）用 `process.env.FFMPEG_PATH || tools/ffmpeg/ffmpeg.exe`；但 `.env` 第 25 行是 GBK 乱码注释行，`FFMPEG_PATH=...` 被吞进 `#` 注释里 → 环境变量为空 → 回退到不存在的 `tools/ffmpeg/ffmpeg.exe`。
+- **修复**：把 `ffmpeg.util.findFfmpeg()`（已有 tools → `@ffmpeg-installer` → PATH 多级探测）导出，`prepareReferenceImages` 改调它。本机解析到 `@ffmpeg-installer/win32-x64/ffmpeg.exe`（真实存在）。
+- 未改乱码 env 文件（避免编码风险）；漫画设定本 `comic-studio.service.ffmpegBin()` 有同样的脆弱逻辑，本次未动（用户未踩到，避免扩大改动面）。
+
+### 验证（全绿）
+- 后端 `tsc -p tsconfig.build.json --noEmit` 通过；`jest --runInBand` **79/79 PASS**；全量重编译 dist（`tsc --incremental false`，距上次 12-04 的旧产物已更新到 17:07，含阶段2接口）。
+- `findFfmpeg()` 实测解析到 @ffmpeg-installer，真实压缩参考图成功（89KB JPEG）。
+- **端到端实测**：造本地测试 JWT 调真实 `/api/generate/image-to-image`（source=ref-consistency）提交任务 112 → 轮询 `completed`、扣 5 分、产出 `/static/i2i_112_*.png`（雨夜霓虹场景，出图正常）。
+- 后端已重启（3000 在线，401 鉴权正常）；临时 token/图片/日志已清理。
+
 ## 2026-12-09 16:47 generate 页新增「参考图一致性」模式（本地实验，生产自动隐藏）
 > 用户明确：先不接进画布；在 generate 页新建一个与文生图/文生视频/图生视频/图生图**同级的第五种模式**，命名「参考图一致性（目前测试中，后续开发 LoRA）」，**只在本地测试、不上线生产**。已起 5173（frontend）+ 5174（admin）供用户测试。
 
