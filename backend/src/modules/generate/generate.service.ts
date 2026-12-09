@@ -2,7 +2,7 @@
 import { InjectRepository, InjectEntityManager } from '@nestjs/typeorm';
 import { Repository, EntityManager, In } from 'typeorm';
 import { AIServiceUtil, AGNES_IMAGE_MODELS, AGNES_IMAGE_RATIOS } from '../../utils/ai-service.util';
-import { FFmpegUtil } from '../../utils/ffmpeg.util';
+import { FFmpegUtil, findFfmpeg } from '../../utils/ffmpeg.util';
 import { ModelConfigService } from '../admin/model-config.service';
 import { CreditsService } from '../credits/credits.service';
 import { downloadToFile, resolveSafeStaticPath, assertSafeRemoteUrl } from '../../common/utils/safe-download.util';
@@ -272,11 +272,9 @@ export class GenerateService implements OnModuleDestroy {
   private async prepareReferenceImages(urls: string[], taskId: number): Promise<string[]> {
     const outputDir = path.resolve(process.cwd(), 'output');
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-    // Windows 用项目自带 exe；Linux 生产机用 PATH 中的 ffmpeg（可用 FFMPEG_PATH 覆盖）
-    const ffmpegBin = process.env.FFMPEG_PATH
-      || (process.platform === 'win32'
-        ? path.resolve(process.cwd(), 'tools', 'ffmpeg', 'ffmpeg.exe')
-        : 'ffmpeg');
+    // 复用 FFmpegUtil 的多级探测（FFMPEG_PATH → tools 目录 → @ffmpeg-installer → PATH）。
+    // 旧逻辑只读 env + tools/ffmpeg/ffmpeg.exe；本机 env 那行被注释吞掉、tools 目录不存在 → ENOENT。
+    const ffmpegBin = findFfmpeg();
     const out: string[] = [];
     const temps: string[] = [];
     try {

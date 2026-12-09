@@ -8,7 +8,9 @@ import * as os from 'os';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
-function findFfmpeg(): string {
+/** 解析可用的 ffmpeg 可执行文件（多级探测：tools → @ffmpeg-installer → PATH）。
+ *  导出供图生图参考图压缩等其它模块复用，避免各处重复写「env → tools 目录」的脆弱逻辑。 */
+export function findFfmpeg(): string {
   // Prefer the modern binary in backend/tools/ffmpeg (ffmpeg 6.x, supports
   // xfade / apad pad_dur etc. that the 2018 @ffmpeg-installer build lacks)
   const toolCandidates = [
