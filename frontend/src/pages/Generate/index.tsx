@@ -62,6 +62,74 @@ const CONSISTENCY_PRESETS = [
   { label: '换画风', value: '保持参考图角色身份不变，转为 anime 插画风格，五官与服装配色保持一致' },
 ];
 
+/** 质感 + 背景一键模板：完整成片级描述，解决"想要更有质感、还要有背景" */
+const QUALITY_PRESETS = [
+  {
+    label: '电影海报',
+    value: '保持参考图中人物身份、五官、发型与服装完全一致，电影海报级质感，85mm 镜头浅景深，伦勃朗式布光，胶片颗粒，背景为黄昏城市天际线并自然虚化，色调统一，8K 超清细节',
+  },
+  {
+    label: '产品写真',
+    value: '保持参考图角色身份与服装配色完全一致，商业写真棚拍质感，柔和三点布光，纯净渐变背景，皮肤纹理细腻自然，高清微距细节，时尚杂志风',
+  },
+  {
+    label: '古风场景',
+    value: '保持参考图人物五官与服饰细节完全一致，古风场景合成，背景为烟雨江南庭院与远山，晨雾与柔和自然光，工笔画质感与细腻纹理，氛围宁静悠远',
+  },
+  {
+    label: '赛博霓虹',
+    value: '保持参考图角色身份不变，赛博朋克雨夜街道背景，霓虹灯冷暖对比光，湿地面反射，电影级调色，浅景深，微距质感细节，氛围感强',
+  },
+];
+
+/** 结构化提示词构造器：把提示词拆成 5 个维度，拼成模型易读的完整描述 */
+const STRUCT_FIELDS = [
+  {
+    key: 'identity', label: '身份锁定', placeholder: '默认锁定参考图角色',
+    options: [
+      { label: '严格锁定（推荐）', value: '严格保持参考图中人物的面部、发型、体型、服装配色与配饰细节完全一致' },
+      { label: '仅锁五官', value: '保持参考图人物的五官与面部特征一致' },
+      { label: '仅锁服装', value: '保持参考图人物的服装配色与配饰一致' },
+    ],
+  },
+  {
+    key: 'scene', label: '场景', placeholder: '选择或输入场景',
+    options: [
+      { label: '黄昏城市天际线', value: '背景为黄昏城市天际线' },
+      { label: '古风庭院', value: '背景为古风庭院与远山' },
+      { label: '雨夜霓虹街道', value: '背景为赛博朋克雨夜街道' },
+      { label: '纯净棚拍背景', value: '纯净渐变棚拍背景' },
+    ],
+  },
+  {
+    key: 'lighting', label: '光线', placeholder: '选择光线风格',
+    options: [
+      { label: '电影级布光', value: '电影级布光，戏剧性光影' },
+      { label: '伦勃朗式布光', value: '伦勃朗式布光，明暗对比强烈' },
+      { label: '柔和自然光', value: '柔和自然光，通透干净' },
+      { label: '黄金时刻', value: '黄金时刻暖光，轮廓光' },
+    ],
+  },
+  {
+    key: 'texture', label: '质感', placeholder: '选择画面质感',
+    options: [
+      { label: '胶片颗粒', value: '胶片颗粒质感，8K 超清细节' },
+      { label: '皮肤纹理', value: '皮肤纹理细腻自然，高清微距细节' },
+      { label: '工笔画质感', value: '工笔画质感，细腻纹理' },
+      { label: '时尚杂志风', value: '时尚杂志风，高级质感' },
+    ],
+  },
+  {
+    key: 'background', label: '背景处理', placeholder: '选择背景处理方式',
+    options: [
+      { label: '浅景深虚化', value: '85mm 镜头浅景深，背景自然虚化' },
+      { label: '场景融合', value: '人物与背景自然融合，光照方向一致' },
+      { label: '干净纯色', value: '背景干净纯色，突出主体' },
+      { label: '环境延伸', value: '背景环境自然延伸，空间感强' },
+    ],
+  },
+] as const;
+
 function PromptPresets({ presets, onSelect, smartGenerate, hasImages, smartPlan, prompt, smartPlanLoading }: {
   presets: typeof IMAGE_PRESETS;
   onSelect: (v: string) => void;
@@ -190,6 +258,19 @@ export default function GeneratePage() {
   const [refSelectedAssets, setRefSelectedAssets] = useState<any[]>([]);
   const modelRefConsistency = Form.useWatch('model', formRefConsistency) || 'agnes-image-2.5-flash';
   const refImageSizeWatch = Form.useWatch('image_size', formRefConsistency) || '1K';
+  // 结构化提示词构造器：各维度值（选项 value 或用户自定义输入）
+  const [structValues, setStructValues] = useState<Record<string, string>>({ identity: STRUCT_FIELDS[0].options[0].value });
+  const [structOpen, setStructOpen] = useState(false);
+
+  const buildStructuredPrompt = () => {
+    const parts = STRUCT_FIELDS
+      .map((f) => String(structValues[f.key] || '').trim())
+      .filter(Boolean);
+    if (parts.length === 0) { message.warning('请至少选择一个维度'); return; }
+    const prompt = `${parts.join('，')}，高品质成片`.replace(/，，/g, '，');
+    formRefConsistency.setFieldsValue({ prompt });
+    message.success('已生成结构化提示词，可直接微调或生成');
+  };
 
   // 使用 Form.useWatch 让 prompt 值变成响应式，按钮状态才能实时更新
   const promptTextToImage = Form.useWatch('prompt', formTextToImage) || '';
@@ -1121,6 +1202,44 @@ export default function GeneratePage() {
             <Form.Item name="prompt" label="一致性描述" rules={[{ required: true, message: '请输入要改变的内容' }]}>
               <TextArea rows={3} placeholder="描述要改变的场景 / 动作 / 光线，例如：保持人物身份不变，站在雨夜霓虹街道里回眸" />
             </Form.Item>
+
+            {/* 结构化提示词构造器：把提示词拆成 5 维度，拼成模型易读的完整描述 */}
+            <div className="gen-struct">
+              <Button type="text" size="small" block data-struct-toggle={structOpen ? '1' : '0'}
+                icon={<BulbOutlined />} onClick={() => setStructOpen((v) => !v)}>
+                {structOpen ? '收起' : '展开'}结构化提示词构造器（身份 / 场景 / 光线 / 质感 / 背景）
+              </Button>
+              {structOpen && (
+                <div className="gen-struct__body">
+                  {STRUCT_FIELDS.map((f) => (
+                    <div key={f.key} className="gen-struct__field" data-struct-field={f.key}>
+                      <span className="gen-struct__label">{f.label}</span>
+                      <Select
+                        size="small" allowClear style={{ flex: 1 }} placeholder={f.placeholder}
+                        value={structValues[f.key] || undefined}
+                        onChange={(v) => setStructValues((prev) => ({ ...prev, [f.key]: v || '' }))}
+                        options={f.options.map((o) => ({ label: o.label, value: o.value }))}
+                      />
+                    </div>
+                  ))}
+                  <Button type="primary" size="small" block data-struct-build="1" onClick={buildStructuredPrompt}>
+                    生成结构化提示词
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {/* 质感 + 背景一键模板 */}
+            <div className="gen-presets gen-presets--quality">
+              <div className="gen-presets__bar"><span className="gen-quality__label">质感 + 背景模板</span></div>
+              <div className="gen-presets__chips">
+                {QUALITY_PRESETS.map((p) => (
+                  <span key={p.label} className="gen-presets__chip" data-quality-preset={p.label}
+                    onClick={() => formRefConsistency.setFieldsValue({ prompt: p.value })}>{p.label}</span>
+                ))}
+              </div>
+            </div>
+
             <Button block icon={<BulbOutlined />} style={{ marginBottom: 16 }}
               disabled={!refHasImages()}
               onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i')}>
