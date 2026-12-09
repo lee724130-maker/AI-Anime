@@ -1,5 +1,21 @@
 # 修复日志
 
+## 2026-12-09 18:20 修复 AI 反推不读参考图用途（本地实验，已提交）
+> 用户实测：图1选「服装/配饰」、图2选「五官/身份」、图3选「场景/背景」，AI 反推仍输出「图1定脸型、图2定上装、图3定下装」。根因：`/api/generate/smart-describe` 只收 `images`，后端 i2i 提示词写死「第1张身份、第2张服饰、第3张姿势」，前端用途下拉完全没传过去。**结论：保留逐图用途下拉，不是改回按固定顺序** —— 用途本身是对的，缺的是透传。
+
+### 已落地（本地 commit `40eda55`，4 文件 +77/-14）
+- 前端 `generateSmartDescription()` 增加可选 `roles` 参数；一致性模式点「AI 反推参考图描述」时传 `refRolesInOrder()`（与 `<Picture N>` 同序）。其他模式不传，行为不变。
+- 后端 controller/service 的 `smart-describe` DTO 加 `roles?: string[]`，透传给 `AIServiceUtil.generateSmartDescription(images, mode, roleHints)`。
+- `ai-service.util.ts` 的 i2i system/user prompt 按 `roleHints` 生成「图N：用途」清单，明确禁止套用默认顺序；文本降级链 `generateDescriptionFromText` 同步支持。
+- 顺带修掉连带问题：若 roles 含 `scene`，取消旧 i2i 提示词里强制的「纯色简洁背景」，改为采用指定背景图的环境/光线（仍禁止拼图多格）；不含 `scene` 时保持原规则。
+
+### 验证（全绿）
+- 前后端类型检查通过；后端 jest **79/79 PASS**；前端 `npm run build` 通过。
+- 新探针 `probe-gen-smart-roles.cjs` **4/4 PASS**，按用户实测顺序断言角色数组 `outfit → face → scene` 进入请求并回填。
+- 回归：`probe-gen-roles.cjs` 11/11、`probe-gen-prod-hidden.cjs` 3/3，0 pageerror。
+- **真实反推验证**（`verify-smart-roles-live.cjs`，走本地 3000 + 真实视觉模型）：输出「以图2的五官、脸型、肤色与发型为唯一身份依据；逐件穿着图1服装；场景、背景、光线与透视完全沿用图3的真实环境」，分工完全正确。测试临时图片已从 `backend/output` 清理。
+- 未部署生产、未推 GitHub。后端 dist 已重编译并重启，3000 在线。
+
 ## 2026-12-09 18:06 一致性模式改为「逐图用途分工 + 结构化构造器」（本地实验，已提交）
 > 用户测试后认为两个模板「不够完美」，选择：**删模板、保留构造器**，并**给每张参考图加用途下拉**（五官/服装/场景由第几张图决定）。景别也并入构造器。仍未接画布、未上生产、未推 GitHub。
 
