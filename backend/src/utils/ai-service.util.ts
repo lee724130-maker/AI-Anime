@@ -2762,6 +2762,7 @@ export class AIServiceUtil {
     imageUrls: string[],
     mode: 'video' | 'i2i' = 'video',
     roleHints?: string[],
+    structuredHints?: string[],
   ): Promise<string> {
     if (!imageUrls || imageUrls.length === 0) {
       throw new Error('请提供至少一张图片');
@@ -2785,18 +2786,29 @@ export class AIServiceUtil {
     const roleInstruction = roleLines
       ? `\n\n【用户已为每张参考图指定用途，必须严格遵守】\n${roleLines}\n禁止套用默认的「第1张身份、第2张服装、第3张姿势」顺序；每张图只提取其指定用途范围内的特征。`
       : '';
+    // 用户在结构化构造器里选的维度 = 明确生成目标，必须原样写进反推结果，
+    // 否则反推只会描述「图里有什么」，无法体现「我要生成什么」。
+    const structuredLines = isI2i && structuredHints?.length
+      ? structuredHints.map((s) => `- ${s}`).join('\n')
+      : '';
+    const structuredInstruction = structuredLines
+      ? `\n\n【用户已在提示词构造器选定以下生成目标，必须完整纳入输出，不要改写其含义】\n${structuredLines}\n参考图只提供身份/服装等素材，用户选定目标是最终画面要求；两者冲突时以用户目标为准，不要为了贴合参考图而丢失用户目标。`
+      : '';
     const i2iRoleRule = roleLines
       ? '严格按用户指定的每张图用途写明职责分工；'
       : '写明每张参考图的职责分工（如第1张人物身份、第2张服饰、第3张姿势，按实际张数调整）；';
-    const backgroundRule = roleHints?.includes('scene')
-      ? '明确要求生成「单张完整人像照片、一个人物」，并采用用户指定为场景/背景的参考图中的环境、建筑与光线；取消纯色背景要求；'
+    // 构造器选了场景/背景类目标时，也不该再强制纯色背景
+    const wantsScene = !!roleHints?.includes('scene') || !!structuredHints?.some((s) => /背景|场景/.test(s));
+    const backgroundRule = wantsScene
+      ? '明确要求生成「单张完整人像照片、一个人物」，涉及场景/背景时采用用户选定目标与参考图中的环境、建筑与光线；取消纯色背景要求；'
       : '明确要求生成「单张完整人像照片、一个人物、纯色简洁背景」；';
+    const lengthRule = structuredLines ? '250 字以内' : '150 字以内';
     const systemPrompt = isI2i
-      ? `你是「图生图 / 多图融合」提示词专家。仔细观察参考图，输出一段用于 AI 图像生成的中文提示词。必须：1) ${i2iRoleRule}2) 逐件写清服装的版型、颜色、材质与配件 3) 用可观察的几何关系描述目标姿势 4) ${backgroundRule}严禁出现：镜头、分镜、转场、多场景拼贴、拼图、三格、多格、「先…再…最后…」的镜头顺序、情绪氛围叙事。只输出一段 150 字以内的提示词，不要解释、标题或编号。${roleInstruction}`
+      ? `你是「图生图 / 多图融合」提示词专家。仔细观察参考图，输出一段用于 AI 图像生成的中文提示词。必须：1) ${i2iRoleRule}2) 逐件写清服装的版型、颜色、材质与配件 3) 用可观察的几何关系描述目标姿势 4) ${backgroundRule}严禁出现：镜头、分镜、转场、多场景拼贴、拼图、三格、多格、「先…再…最后…」的镜头顺序、情绪氛围叙事。只输出一段 ${lengthRule}的提示词，不要解释、标题或编号。${roleInstruction}${structuredInstruction}`
       : '你是一个专业的视频创作助手。请仔细观察提供的图片，生成一个详细的中文描述，适合用于AI视频生成。描述应包含：1. 画面中的主要角色/物体 2. 场景环境 3. 人物动作或姿态 4. 情绪氛围 5. 镜头运动建议。描述要生动具体，200字以内。';
 
     const userPrompt = isI2i
-      ? `请根据提供的 ${imageUrls.length} 张参考图，生成一段用于图生图的中文提示词（单张画面、职责分离、逐件服装）。${roleLines ? '请严格按【用户已指定】的用途分工描述。' : ''}`
+      ? `请根据提供的 ${imageUrls.length} 张参考图，生成一段用于图生图的中文提示词（单张画面、职责分离、逐件服装）。${roleLines ? '请严格按【用户已指定】的用途分工描述。' : ''}${structuredLines ? '请务必把【用户已选定的生成目标】完整写进结果。' : ''}`
       : `请根据提供的${imageUrls.length}张图片，生成一段用于AI视频生成的中文描述。`;
 
     if (provider === 'aliyun' || provider === 'auto') {
@@ -2853,7 +2865,7 @@ export class AIServiceUtil {
 
     // 降级：如果所有多模态模型都失败，使用纯文本模型生成通用描述
     this.logger.warn('所有多模态模型不可用，降级为纯文本生成通用描述');
-    const textFallback = await this.generateDescriptionFromText(imageUrls, mode, roleHints);
+    const textFallback = await this.generateDescriptionFromText(imageUrls, mode, roleHints, structuredHints);
     if (textFallback) return textFallback;
 
     throw new Error('所有模型均不可用，请检查API密钥配置或手动输入描述');
@@ -2982,6 +2994,7 @@ ${strictRules[strictness]}
     imageUrls: string[],
     mode: 'video' | 'i2i' = 'video',
     roleHints?: string[],
+    structuredHints?: string[],
   ): Promise<string> {
     try {
       const provider = await this.getConfigValue('llm_provider') || 'auto';
@@ -2992,11 +3005,15 @@ ${strictRules[strictness]}
       const roleLines = mode === 'i2i' && roleHints?.length
         ? roleHints.map((r, i) => `图${i + 1}：${roleLabelMap[r] || roleLabelMap.none}`).join('\n')
         : '';
-      const sceneBackgroundRule = roleHints?.includes('scene')
+      const wantsSceneFallback = !!roleHints?.includes('scene') || !!structuredHints?.some((s) => /背景|场景/.test(s));
+      const sceneBackgroundRule = wantsSceneFallback
         ? '并采用用户指定为场景/背景的参考图中的环境（不要纯色背景）'
         : '并明确「生成单张完整人像照片、一个人物、纯色简洁背景」';
+      const structuredFallback = structuredHints?.length
+        ? `\n用户选定的生成目标（必须完整纳入输出）：\n${structuredHints.join('\n')}`
+        : '';
       const systemPrompt = mode === 'i2i'
-        ? `你是图生图提示词专家。输出一段用于 AI 图像生成的中文提示词：${roleLines ? '严格按用户为每张图指定的用途写明分工；' : '写明每张参考图的分工；'}逐件服装、目标姿势，${sceneBackgroundRule}。严禁镜头、分镜、多场景拼贴、拼图、三格、镜头顺序。150字以内，只输出提示词。${roleLines ? `\n用户指定用途：\n${roleLines}` : ''}`
+        ? `你是图生图提示词专家。输出一段用于 AI 图像生成的中文提示词：${roleLines ? '严格按用户为每张图指定的用途写明分工；' : '写明每张参考图的分工；'}逐件服装、目标姿势，${sceneBackgroundRule}。严禁镜头、分镜、多场景拼贴、拼图、三格、镜头顺序。${structuredFallback ? '250' : '150'}字以内，只输出提示词。${roleLines ? `\n用户指定用途：\n${roleLines}` : ''}${structuredFallback}`
         : `你是一个专业的视频创作助手。请根据用户提供的图片信息，生成一个详细的中文描述，适合用于AI视频生成。描述应生动具体，200字以内。`;
       const imageInfo = imageUrls.map((url, i) =>
         `图片${i + 1}: ${url.split('/').pop() || url}${roleLines ? `（用途：${roleLabelMap[roleHints?.[i] || 'none'] || roleLabelMap.none}）` : ''}`

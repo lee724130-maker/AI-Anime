@@ -296,6 +296,14 @@ export default function GeneratePage() {
     return images.map((item: any, index: number) => refRoleOf(refAssetSource, item, index));
   };
 
+  /** 构造器中已选的维度，作为「生成目标」一起传给 AI 反推；未选的不传 */
+  const refStructHints = (): string[] => STRUCT_FIELDS
+    .map((f) => {
+      const v = String(structValues[f.key] || '').trim();
+      return v ? `${f.label}：${v}` : '';
+    })
+    .filter(Boolean);
+
   const buildStructuredPrompt = () => {
     const parts = STRUCT_FIELDS
       .map((f) => String(structValues[f.key] || '').trim())
@@ -448,6 +456,7 @@ export default function GeneratePage() {
     images: string[],
     mode: 'video' | 'i2i' = 'video',
     roles?: string[],
+    structured?: string[],
   ) => {
     if (!images || images.length === 0) {
       message.warning('请先上传图片');
@@ -459,6 +468,7 @@ export default function GeneratePage() {
         images,
         mode,
         ...(roles?.length ? { roles } : {}),
+        ...(structured?.length ? { structured } : {}),
       });
       form.setFieldsValue({ prompt: data.description });
       hideLoading();
@@ -1306,7 +1316,10 @@ export default function GeneratePage() {
 
             <Button block icon={<BulbOutlined />} style={{ marginBottom: 16 }}
               disabled={!refHasImages()}
-              onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i', refRolesInOrder())}>
+              title="会同时带上上方构造器中已选的维度作为生成目标"
+              onClick={() => generateSmartDescription(
+                formRefConsistency, refImageUrls(), 'i2i', refRolesInOrder(), refStructHints(),
+              )}>
               AI 反推参考图描述（基于参考图生成一致性提示词）
             </Button>
 

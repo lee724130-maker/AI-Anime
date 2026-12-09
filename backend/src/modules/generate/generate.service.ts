@@ -1036,7 +1036,7 @@ export class GenerateService implements OnModuleDestroy {
     return { taskId: task.id, status: 'processing' };
   }
 
-  async smartDescribe(userId: number, dto: { images: string[]; mode?: 'video' | 'i2i'; roles?: string[] }) {
+  async smartDescribe(userId: number, dto: { images: string[]; mode?: 'video' | 'i2i'; roles?: string[]; structured?: string[] }) {
     const { images } = dto;
     if (!images || images.length === 0) {
       throw new BadRequestException('请提供至少一张图片');
@@ -1050,6 +1050,7 @@ export class GenerateService implements OnModuleDestroy {
         images,
         dto.mode || 'video',
         dto.roles,
+        dto.structured,
       );
       return { description };
     } catch (err: any) {
