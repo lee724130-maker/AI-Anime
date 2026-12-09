@@ -2758,19 +2758,45 @@ export class AIServiceUtil {
    * mode='i2i'：图生图专用 —— 三图职责分离、逐件服装、单张画面，严禁镜头/分镜/多格语言。
    *   原因：视频分镜式反推会把「三张参考图」翻译成「三个镜头」，导致模型输出三格拼图。
    */
-  async generateSmartDescription(imageUrls: string[], mode: 'video' | 'i2i' = 'video'): Promise<string> {
+  async generateSmartDescription(
+    imageUrls: string[],
+    mode: 'video' | 'i2i' = 'video',
+    roleHints?: string[],
+  ): Promise<string> {
     if (!imageUrls || imageUrls.length === 0) {
       throw new Error('请提供至少一张图片');
     }
 
     const provider = await this.getConfigValue('llm_provider') || 'auto';
     const isI2i = mode === 'i2i';
+    // 参考图一致性模式会传每张图的用途（face/outfit/pose/scene/style/none）。
+    // 未传时保持原行为，避免影响普通图生图与图生视频反推。
+    const roleLabels: Record<string, string> = {
+      face: '五官 / 身份（脸型、五官、发型、肤色）',
+      outfit: '服装 / 配饰（上衣、下装、外套、鞋履、颜色、材质、配件）',
+      pose: '姿势 / 动作（体态、手势、站姿、朝向）',
+      scene: '场景 / 背景（环境、建筑、光线、色调）',
+      style: '风格 / 画风（绘画风格、材质质感、渲染方式）',
+      none: '自由参考（自行判断该图最值得提取的特征）',
+    };
+    const roleLines = isI2i && roleHints?.length
+      ? roleHints.map((r, i) => `图${i + 1}：${roleLabels[r] || roleLabels.none}`).join('\n')
+      : '';
+    const roleInstruction = roleLines
+      ? `\n\n【用户已为每张参考图指定用途，必须严格遵守】\n${roleLines}\n禁止套用默认的「第1张身份、第2张服装、第3张姿势」顺序；每张图只提取其指定用途范围内的特征。`
+      : '';
+    const i2iRoleRule = roleLines
+      ? '严格按用户指定的每张图用途写明职责分工；'
+      : '写明每张参考图的职责分工（如第1张人物身份、第2张服饰、第3张姿势，按实际张数调整）；';
+    const backgroundRule = roleHints?.includes('scene')
+      ? '明确要求生成「单张完整人像照片、一个人物」，并采用用户指定为场景/背景的参考图中的环境、建筑与光线；取消纯色背景要求；'
+      : '明确要求生成「单张完整人像照片、一个人物、纯色简洁背景」；';
     const systemPrompt = isI2i
-      ? '你是「图生图 / 多图融合」提示词专家。仔细观察参考图，输出一段用于 AI 图像生成的中文提示词。必须：1) 写明每张参考图的职责分工（如第1张人物身份、第2张服饰、第3张姿势，按实际张数调整）2) 逐件写清服装的版型、颜色、材质与配件 3) 用可观察的几何关系描述目标姿势 4) 明确要求生成「单张完整人像照片、一个人物、纯色简洁背景」。严禁出现：镜头、分镜、转场、多场景、拼图、三格、多格、「先…再…最后…」的镜头顺序、情绪氛围叙事。只输出一段 150 字以内的提示词，不要解释、标题或编号。'
+      ? `你是「图生图 / 多图融合」提示词专家。仔细观察参考图，输出一段用于 AI 图像生成的中文提示词。必须：1) ${i2iRoleRule}2) 逐件写清服装的版型、颜色、材质与配件 3) 用可观察的几何关系描述目标姿势 4) ${backgroundRule}严禁出现：镜头、分镜、转场、多场景拼贴、拼图、三格、多格、「先…再…最后…」的镜头顺序、情绪氛围叙事。只输出一段 150 字以内的提示词，不要解释、标题或编号。${roleInstruction}`
       : '你是一个专业的视频创作助手。请仔细观察提供的图片，生成一个详细的中文描述，适合用于AI视频生成。描述应包含：1. 画面中的主要角色/物体 2. 场景环境 3. 人物动作或姿态 4. 情绪氛围 5. 镜头运动建议。描述要生动具体，200字以内。';
 
     const userPrompt = isI2i
-      ? `请根据提供的 ${imageUrls.length} 张参考图，生成一段用于图生图的中文提示词（单张画面、三图职责分离、逐件服装）。`
+      ? `请根据提供的 ${imageUrls.length} 张参考图，生成一段用于图生图的中文提示词（单张画面、职责分离、逐件服装）。${roleLines ? '请严格按【用户已指定】的用途分工描述。' : ''}`
       : `请根据提供的${imageUrls.length}张图片，生成一段用于AI视频生成的中文描述。`;
 
     if (provider === 'aliyun' || provider === 'auto') {
@@ -2827,7 +2853,7 @@ export class AIServiceUtil {
 
     // 降级：如果所有多模态模型都失败，使用纯文本模型生成通用描述
     this.logger.warn('所有多模态模型不可用，降级为纯文本生成通用描述');
-    const textFallback = await this.generateDescriptionFromText(imageUrls, mode);
+    const textFallback = await this.generateDescriptionFromText(imageUrls, mode, roleHints);
     if (textFallback) return textFallback;
 
     throw new Error('所有模型均不可用，请检查API密钥配置或手动输入描述');
@@ -2952,15 +2978,31 @@ ${strictRules[strictness]}
     }
   }
 
-  private async generateDescriptionFromText(imageUrls: string[], mode: 'video' | 'i2i' = 'video'): Promise<string> {
+  private async generateDescriptionFromText(
+    imageUrls: string[],
+    mode: 'video' | 'i2i' = 'video',
+    roleHints?: string[],
+  ): Promise<string> {
     try {
       const provider = await this.getConfigValue('llm_provider') || 'auto';
+      const roleLabelMap: Record<string, string> = {
+        face: '五官 / 身份', outfit: '服装 / 配饰', pose: '姿势 / 动作',
+        scene: '场景 / 背景', style: '风格 / 画风', none: '自由参考',
+      };
+      const roleLines = mode === 'i2i' && roleHints?.length
+        ? roleHints.map((r, i) => `图${i + 1}：${roleLabelMap[r] || roleLabelMap.none}`).join('\n')
+        : '';
+      const sceneBackgroundRule = roleHints?.includes('scene')
+        ? '并采用用户指定为场景/背景的参考图中的环境（不要纯色背景）'
+        : '并明确「生成单张完整人像照片、一个人物、纯色简洁背景」';
       const systemPrompt = mode === 'i2i'
-        ? `你是图生图提示词专家。输出一段用于 AI 图像生成的中文提示词：写明每张参考图的分工、逐件服装、目标姿势，并明确「生成单张完整人像照片、一个人物、纯色简洁背景」。严禁镜头、分镜、多场景、拼图、三格、镜头顺序。150字以内，只输出提示词。`
+        ? `你是图生图提示词专家。输出一段用于 AI 图像生成的中文提示词：${roleLines ? '严格按用户为每张图指定的用途写明分工；' : '写明每张参考图的分工；'}逐件服装、目标姿势，${sceneBackgroundRule}。严禁镜头、分镜、多场景拼贴、拼图、三格、镜头顺序。150字以内，只输出提示词。${roleLines ? `\n用户指定用途：\n${roleLines}` : ''}`
         : `你是一个专业的视频创作助手。请根据用户提供的图片信息，生成一个详细的中文描述，适合用于AI视频生成。描述应生动具体，200字以内。`;
-      const imageInfo = imageUrls.map((url, i) => `图片${i + 1}: ${url.split('/').pop() || url}`).join('\n');
+      const imageInfo = imageUrls.map((url, i) =>
+        `图片${i + 1}: ${url.split('/').pop() || url}${roleLines ? `（用途：${roleLabelMap[roleHints?.[i] || 'none'] || roleLabelMap.none}）` : ''}`
+      ).join('\n');
       const userPrompt = mode === 'i2i'
-        ? `以下是用户上传的参考图列表，请生成一段图生图提示词（单张画面、三图职责分离、逐件服装）：\n${imageInfo}`
+        ? `以下是用户上传的参考图列表，请生成一段图生图提示词（单张画面、职责分离、逐件服装）：\n${imageInfo}`
         : `以下是用户上传的图片列表，请为这些图片生成一个视频描述：\n${imageInfo}\n\n请生成一个适合AI视频生成的中文描述，包含：主要角色/物体、场景环境、动作姿态、情绪氛围等。`;
 
       if (provider === 'aliyun' || provider === 'auto') {

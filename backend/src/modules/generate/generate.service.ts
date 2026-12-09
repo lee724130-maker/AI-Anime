@@ -1036,7 +1036,7 @@ export class GenerateService implements OnModuleDestroy {
     return { taskId: task.id, status: 'processing' };
   }
 
-  async smartDescribe(userId: number, dto: { images: string[]; mode?: 'video' | 'i2i' }) {
+  async smartDescribe(userId: number, dto: { images: string[]; mode?: 'video' | 'i2i'; roles?: string[] }) {
     const { images } = dto;
     if (!images || images.length === 0) {
       throw new BadRequestException('请提供至少一张图片');
@@ -1046,7 +1046,11 @@ export class GenerateService implements OnModuleDestroy {
     }
 
     try {
-      const description = await this.aiService.generateSmartDescription(images, dto.mode || 'video');
+      const description = await this.aiService.generateSmartDescription(
+        images,
+        dto.mode || 'video',
+        dto.roles,
+      );
       return { description };
     } catch (err: any) {
       throw new BadRequestException(`智能描述生成失败: ${err.message}`);

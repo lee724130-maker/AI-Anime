@@ -82,7 +82,7 @@ export class GenerateController {
   }
 
   @Post('smart-describe')
-  smartDescribe(@Req() req, @Body() body: { images: string[]; mode?: 'video' | 'i2i' }) {
+  smartDescribe(@Req() req, @Body() body: { images: string[]; mode?: 'video' | 'i2i'; roles?: string[] }) {
     return this.generateService.smartDescribe(req.user.id, body);
   }
 

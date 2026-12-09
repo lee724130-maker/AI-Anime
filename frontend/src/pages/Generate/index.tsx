@@ -288,6 +288,14 @@ export default function GeneratePage() {
     return clauses.length ? clauses.join(' ') + ' ' : '';
   };
 
+  /** 与 <Picture N> 同序的用途列表，传给 AI 反推接口，避免它按默认顺序乱分配角色 */
+  const refRolesInOrder = (): string[] => {
+    const images = refAssetSource === 'library'
+      ? refSelectedAssets
+      : refUploadFileList.filter((f: any) => f.status === 'done');
+    return images.map((item: any, index: number) => refRoleOf(refAssetSource, item, index));
+  };
+
   const buildStructuredPrompt = () => {
     const parts = STRUCT_FIELDS
       .map((f) => String(structValues[f.key] || '').trim())
@@ -435,14 +443,23 @@ export default function GeneratePage() {
     setSelectedLibraryAssets([]);
   };
 
-  const generateSmartDescription = async (form: any, images: string[], mode: 'video' | 'i2i' = 'video') => {
+  const generateSmartDescription = async (
+    form: any,
+    images: string[],
+    mode: 'video' | 'i2i' = 'video',
+    roles?: string[],
+  ) => {
     if (!images || images.length === 0) {
       message.warning('请先上传图片');
       return;
     }
     const hideLoading = message.loading('正在智能分析图片...', 0);
     try {
-      const { data } = await api.post('/api/generate/smart-describe', { images, mode });
+      const { data } = await api.post('/api/generate/smart-describe', {
+        images,
+        mode,
+        ...(roles?.length ? { roles } : {}),
+      });
       form.setFieldsValue({ prompt: data.description });
       hideLoading();
       message.success('描述生成成功！');
@@ -1289,7 +1306,7 @@ export default function GeneratePage() {
 
             <Button block icon={<BulbOutlined />} style={{ marginBottom: 16 }}
               disabled={!refHasImages()}
-              onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i')}>
+              onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i', refRolesInOrder())}>
               AI 反推参考图描述（基于参考图生成一致性提示词）
             </Button>
 
