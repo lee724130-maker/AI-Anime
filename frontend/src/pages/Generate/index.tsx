@@ -26,13 +26,12 @@ const I2I_RATIOS = ['3:4', '9:16', '1:1', '4:3', '16:9', '2:3', '3:2', '21:9'];
 const I2I_MAX_IMAGES = 9;
 
 /**
- * 参考图一致性（本地实验功能，测试中，后续开发 LoRA）
- * - 仅本地开发态可见：import.meta.env.DEV 在生产构建中为 false，模式卡片与表单会自动隐藏，不会上线生产。
+ * 参考图一致性：保持角色身份，只换场景动作。
  * - 后端复用 /api/generate/image-to-image（多参考图走 extra_body.image），不新增接口、不接新 provider、不动计费规则。
  * - 与四生图/视频模式同级的第五张卡片；独立表单状态，不与其他模式串图。
- * ⚠️ 未经用户明确批准，不要把本模式带到生产构建或画布编辑器。
+ * - 生产默认开启；如需紧急下线，构建时设 VITE_ENABLE_REF_CONSISTENCY=false 即可隐藏入口（回滚开关）。
  */
-const REF_CONSISTENCY_LOCAL_ONLY = import.meta.env.DEV;
+const REF_CONSISTENCY_ENABLED = import.meta.env.VITE_ENABLE_REF_CONSISTENCY !== 'false';
 
 const IMAGE_PRESETS = [
   { label: '角色立绘', value: '一个全身角色形象，动态姿势，精致的服装细节，明亮的色彩，高品质，面部细节丰富，工作室灯光' },
@@ -249,7 +248,7 @@ export default function GeneratePage() {
   const modelImageToImage = Form.useWatch('model', formImageToImage) || 'agnes-image-2.5-flash';
   const i2iImageSizeWatch = Form.useWatch('image_size', formImageToImage) || '1K';
 
-  // 参考图一致性（本地实验）：再次独立一套状态，避免与 i2i / i2v 串图
+  // 参考图一致性：再次独立一套状态，避免与 i2i / i2v 串图
   const [formRefConsistency] = Form.useForm();
   const [refAssetSource, setRefAssetSource] = useState<'upload' | 'library'>('library');
   const [refUploadFileList, setRefUploadFileList] = useState<any[]>([]);
@@ -718,7 +717,7 @@ export default function GeneratePage() {
   const i2iRemoveAsset = (id: number) => setI2iSelectedAssets(i2iSelectedAssets.filter((a: any) => a.id !== id));
   const i2iClearAssets = () => setI2iSelectedAssets([]);
 
-  // ─── 参考图一致性：独立上传/选择逻辑（本地实验，复用 i2i 后端接口）───────
+  // ─── 参考图一致性：独立上传/选择逻辑（复用 i2i 后端接口）───────
   const refUploadProps = {
     name: 'file',
     multiple: true,
@@ -1171,7 +1170,7 @@ export default function GeneratePage() {
             if (!images.length) { message.warning('请先选择或上传至少一张角色参考图'); return; }
             // 复用图生图接口：多张参考图 + 一致性提示词走 Agnes extra_body.image。
             // 参考图用途前缀放在提示词最前，明确告诉模型第 N 张图负责什么，避免多图特征串味。
-            // 传 source 标记便于历史/后端识别这是本地实验的一致性模式（后端 whitelist 会忽略未知字段，不影响）。
+            // 传 source 标记便于历史/后端识别这是一致性模式（后端 whitelist 会忽略未知字段，不影响）。
             const prefix = buildRefRolePrefix();
             doGenerate('/api/generate/image-to-image', {
               ...v,
@@ -1181,9 +1180,9 @@ export default function GeneratePage() {
             }, formRefConsistency);
           }}>
             <Alert
-              type="warning" showIcon style={{ marginBottom: 16 }}
-              message="参考图一致性 · 测试中"
-              description="本模式仅本地可用，用于验证 Agnes 参考图一致性效果，后续将开发 LoRA 训练。请提供同一角色的 1–3 张参考图，提示词里描述要改变的场景/动作/光线，模型会保持角色身份不变。当前不接入画布、不上线生产。"
+              type="info" showIcon style={{ marginBottom: 16 }}
+              message="参考图一致性"
+              description="上传同一角色的 1–3 张参考图，为每张图指定用途，模型会保持角色身份，只换场景、动作与光线。可用结构化构造器设定景别、场景、光线、质感与背景，AI 反推会把这些目标一起写进提示词。"
             />
             <Form.Item label="角色参考图来源" style={{ marginBottom: 8 }}>
               <Segmented value={refAssetSource} onChange={(v) => {
@@ -1340,7 +1339,7 @@ export default function GeneratePage() {
             <Form.Item className="gen-actions">
               <Button type="primary" htmlType="submit" icon={<SendOutlined />} loading={loading} size="large">生成一致性图片</Button>
               <div className="gen-actions__meta">
-                <Tag color="purple" className="gen-actions__model">{modelRefConsistency} · 测试中</Tag>
+                <Tag color="purple" className="gen-actions__model">{modelRefConsistency}</Tag>
                 {creditRules && (
                   <Text className="gen-actions__cost">预计扣费 {creditRules.image_per_image * (creditRules.image_size_multipliers?.[refImageSizeWatch] ?? 1)} 积分（参考图不额外计费）</Text>
                 )}
@@ -1535,7 +1534,7 @@ export default function GeneratePage() {
     'text-to-video': { title: '文字生视频', hint: '描述画面动作与运镜，时长按每 5 秒叠加计费' },
     'image-to-video': { title: '图片生视频', hint: '先选参考图，再补一句动作描述' },
     'image-to-image': { title: '图片生图片', hint: '支持多张参考图，可指定构图与服装' },
-    'reference-consistency': { title: '参考图一致性', hint: '🧪 测试中 · 后续开发 LoRA｜保持角色身份，只换场景动作' },
+    'reference-consistency': { title: '参考图一致性', hint: '保持角色身份，只换场景动作 · 可为每张参考图指定用途' },
   };
   // 历史条真实缩略图：图片读 output_data 数组首项 url，视频优先用 cover_url 封面；
   // 兼容旧字段 results 与探针 mock。未完成任务返回空 → 回落类型图标。统一套 getUrl 兼容生产相对路径。
@@ -1556,8 +1555,7 @@ export default function GeneratePage() {
     { key: 'text-to-video', label: '🎬 文字生视频' },
     { key: 'image-to-video', label: '🖼 图片生视频' },
     { key: 'image-to-image', label: '🖼 图片生图片' },
-    // 本地实验模式：生产构建下 REF_CONSISTENCY_LOCAL_ONLY=false，不进入 tabItems，界面不显示
-    ...(REF_CONSISTENCY_LOCAL_ONLY ? [{ key: 'reference-consistency', label: '🧪 参考图一致性' }] : []),
+    ...(REF_CONSISTENCY_ENABLED ? [{ key: 'reference-consistency', label: '🎯 参考图一致性' }] : []),
   ];
   const sidebarItems = history.slice(0, 3);
 
@@ -1567,7 +1565,7 @@ export default function GeneratePage() {
       <div className="gen-topbar">
         <div className="gen-topbar__lead">
           <span className="gen-topbar__title">AI 生成工作台</span>
-          <span className="gen-topbar__sub">文生图 · 文生视频 · 图生图 · 图生视频{REF_CONSISTENCY_LOCAL_ONLY ? ' · 参考图一致性（测试中）' : ''}，一站出片</span>
+          <span className="gen-topbar__sub">文生图 · 文生视频 · 图生图 · 图生视频{REF_CONSISTENCY_ENABLED ? ' · 参考图一致性' : ''}，一站出片</span>
         </div>
       </div>
 
@@ -1623,7 +1621,7 @@ export default function GeneratePage() {
               <div className="gen-form" style={{ display: tabKey === 'text-to-video' ? 'block' : 'none' }}>{renderForm('text-to-video')}</div>
               <div className="gen-form" style={{ display: tabKey === 'image-to-video' ? 'block' : 'none' }}>{renderForm('image-to-video')}</div>
               <div className="gen-form" style={{ display: tabKey === 'image-to-image' ? 'block' : 'none' }}>{renderForm('image-to-image')}</div>
-              {REF_CONSISTENCY_LOCAL_ONLY && (
+              {REF_CONSISTENCY_ENABLED && (
                 <div className="gen-form" style={{ display: tabKey === 'reference-consistency' ? 'block' : 'none' }}>{renderForm('reference-consistency')}</div>
               )}
             </div>

@@ -27,7 +27,7 @@
 .gen-topbar__sub { font-size: var(--fs-sm); color: var(--text-muted); }
 
 /* 模式选择：四张卡片（图标 + 名称 + 场景说明），选中高亮，取代原右上角分段控件。
-   参考图一致性为本地实验的第五张卡片：auto-fit 让 4/5 张都能自适应铺满一行。 */
+   参考图一致性为第五张卡片：auto-fit 让 4/5 张都能自适应铺满一行。 */
 .gen-modes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -301,7 +301,7 @@
 .gen-presets__chip { font-size: var(--fs-xs); color: var(--text-secondary); padding: 3px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
 .gen-presets__chip:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-bg); }
 
-/* 参考图一致性（本地实验）：结构化提示词构造器 + 每张参考图用途下拉 */
+/* 参考图一致性：结构化提示词构造器 + 每张参考图用途下拉 */
 .gen-struct { margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
 .gen-struct__body { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface-2); }
 .gen-struct__field { display: flex; align-items: center; gap: 10px; }
