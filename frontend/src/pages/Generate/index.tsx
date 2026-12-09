@@ -53,36 +53,25 @@ const VIDEO_PRESETS = [
 ];
 
 /** 参考图一致性专用提示词：强调"保持参考图角色身份，只换场景/动作/光线" */
-const CONSISTENCY_PRESETS = [
-  { label: '换场景', value: '保持参考图中人物的面部、发型、体型与服装细节完全一致，仅更换场景为背景环境，光线自然，写真级质感' },
-  { label: '换动作', value: '保持参考图中人物的面部特征、发型、服装配色与配饰完全一致，仅改变肢体动作与姿态，动作自然' },
-  { label: '换光线', value: '保持参考图中人物身份、五官与穿着不变，仅改为电影级布光，戏剧性光影，氛围感强' },
-  { label: '半身特写', value: '参考图角色的半身特写，严格保持五官、发型、表情特征与服装一致，浅景深背景虚化' },
-  { label: '全身立绘', value: '参考图角色的全身立绘，严格保持面部、发型、配饰与服装配色一致，干净背景，动态姿势' },
-  { label: '换画风', value: '保持参考图角色身份不变，转为 anime 插画风格，五官与服装配色保持一致' },
-];
+/** 参考图用途：提交时按序号拼成 <Picture N> 英文分工前缀（Agnes 图生图支持） */
+const REF_ROLE_OPTIONS = [
+  { label: '五官 / 身份', value: 'face' },
+  { label: '服装 / 配饰', value: 'outfit' },
+  { label: '姿势 / 动作', value: 'pose' },
+  { label: '场景 / 背景', value: 'scene' },
+  { label: '风格 / 画风', value: 'style' },
+  { label: '不指定', value: 'none' },
+] as const;
+const REF_ROLE_EN: Record<string, string> = {
+  face: 'the character face and identity',
+  outfit: 'the outfit and accessories',
+  pose: 'the pose and body gesture',
+  scene: 'the background scene',
+  style: 'the visual style',
+};
 
-/** 质感 + 背景一键模板：完整成片级描述，解决"想要更有质感、还要有背景" */
-const QUALITY_PRESETS = [
-  {
-    label: '电影海报',
-    value: '保持参考图中人物身份、五官、发型与服装完全一致，电影海报级质感，85mm 镜头浅景深，伦勃朗式布光，胶片颗粒，背景为黄昏城市天际线并自然虚化，色调统一，8K 超清细节',
-  },
-  {
-    label: '产品写真',
-    value: '保持参考图角色身份与服装配色完全一致，商业写真棚拍质感，柔和三点布光，纯净渐变背景，皮肤纹理细腻自然，高清微距细节，时尚杂志风',
-  },
-  {
-    label: '古风场景',
-    value: '保持参考图人物五官与服饰细节完全一致，古风场景合成，背景为烟雨江南庭院与远山，晨雾与柔和自然光，工笔画质感与细腻纹理，氛围宁静悠远',
-  },
-  {
-    label: '赛博霓虹',
-    value: '保持参考图角色身份不变，赛博朋克雨夜街道背景，霓虹灯冷暖对比光，湿地面反射，电影级调色，浅景深，微距质感细节，氛围感强',
-  },
-];
-
-/** 结构化提示词构造器：把提示词拆成 5 个维度，拼成模型易读的完整描述 */
+/** 结构化提示词构造器：把提示词拆成 6 个维度，拼成模型易读的完整描述。
+ *  原「质感+背景模板」「快速模板」的场景/质感词已并入这里的选项。 */
 const STRUCT_FIELDS = [
   {
     key: 'identity', label: '身份锁定', placeholder: '默认锁定参考图角色',
@@ -93,12 +82,21 @@ const STRUCT_FIELDS = [
     ],
   },
   {
+    key: 'shot', label: '景别', placeholder: '选择取景范围',
+    options: [
+      { label: '头部特写', value: '大头照特写，只保留角色的头部与肩膀，面部占据画面主体' },
+      { label: '半身特写', value: '半身特写，只保留角色上半身' },
+      { label: '全身立绘', value: '全身立绘，展示完整身形与服装' },
+      { label: '中景', value: '中景构图，角色占画面约三分之二' },
+    ],
+  },
+  {
     key: 'scene', label: '场景', placeholder: '选择或输入场景',
     options: [
       { label: '黄昏城市天际线', value: '背景为黄昏城市天际线' },
-      { label: '古风庭院', value: '背景为古风庭院与远山' },
+      { label: '古风庭院', value: '背景为古风庭院与远山，晨雾' },
       { label: '雨夜霓虹街道', value: '背景为赛博朋克雨夜街道' },
-      { label: '纯净棚拍背景', value: '纯净渐变棚拍背景' },
+      { label: '产品写真棚', value: '商业写真棚拍，纯净渐变背景' },
     ],
   },
   {
@@ -107,13 +105,13 @@ const STRUCT_FIELDS = [
       { label: '电影级布光', value: '电影级布光，戏剧性光影' },
       { label: '伦勃朗式布光', value: '伦勃朗式布光，明暗对比强烈' },
       { label: '柔和自然光', value: '柔和自然光，通透干净' },
-      { label: '黄金时刻', value: '黄金时刻暖光，轮廓光' },
+      { label: '三点布光', value: '商业摄影三点布光，柔和均匀' },
     ],
   },
   {
     key: 'texture', label: '质感', placeholder: '选择画面质感',
     options: [
-      { label: '胶片颗粒', value: '胶片颗粒质感，8K 超清细节' },
+      { label: '胶片颗粒', value: '电影海报级质感，胶片颗粒，色调统一，8K 超清细节' },
       { label: '皮肤纹理', value: '皮肤纹理细腻自然，高清微距细节' },
       { label: '工笔画质感', value: '工笔画质感，细腻纹理' },
       { label: '时尚杂志风', value: '时尚杂志风，高级质感' },
@@ -258,9 +256,37 @@ export default function GeneratePage() {
   const [refSelectedAssets, setRefSelectedAssets] = useState<any[]>([]);
   const modelRefConsistency = Form.useWatch('model', formRefConsistency) || 'agnes-image-2.5-flash';
   const refImageSizeWatch = Form.useWatch('image_size', formRefConsistency) || '1K';
+  // 每张参考图的用途：按「来源 + 资产/文件 id」存，增删图片不会串位；
+  // 提交时再按当前顺序转成 <Picture 1..N>（Agnes 图生图支持的多图引用写法）。
+  const [refRoles, setRefRoles] = useState<Record<string, string>>({});
+  const refRoleOptions = REF_ROLE_OPTIONS.map((o) => ({ label: o.label, value: o.value }));
+  const refImageKey = (source: 'upload' | 'library', item: any) =>
+    `${source}:${source === 'library' ? item.id : item.uid}`;
+  // 默认第 1 张锁五官身份，其余不指定
+  const refRoleOf = (source: 'upload' | 'library', item: any, index: number) =>
+    refRoles[refImageKey(source, item)] || (index === 0 ? 'face' : 'none');
+  const setRefRole = (source: 'upload' | 'library', item: any, role: string) =>
+    setRefRoles((prev) => ({ ...prev, [refImageKey(source, item)]: role }));
+
   // 结构化提示词构造器：各维度值（选项 value 或用户自定义输入）
   const [structValues, setStructValues] = useState<Record<string, string>>({ identity: STRUCT_FIELDS[0].options[0].value });
   const [structOpen, setStructOpen] = useState(false);
+
+  /** 按图片当前顺序拼 Agnes 多图分工前缀，例如：
+   *  "Use <Picture 1> as the character face and identity reference. Use <Picture 2> as the outfit reference. " */
+  const buildRefRolePrefix = (): string => {
+    const images = refAssetSource === 'library'
+      ? refSelectedAssets
+      : refUploadFileList.filter((f: any) => f.status === 'done');
+    const clauses: string[] = [];
+    images.forEach((item: any, index: number) => {
+      const role = refRoleOf(refAssetSource, item, index);
+      if (role !== 'none' && REF_ROLE_EN[role]) {
+        clauses.push(`Use <Picture ${index + 1}> as ${REF_ROLE_EN[role]} reference.`);
+      }
+    });
+    return clauses.length ? clauses.join(' ') + ' ' : '';
+  };
 
   const buildStructuredPrompt = () => {
     const parts = STRUCT_FIELDS
@@ -1117,8 +1143,15 @@ export default function GeneratePage() {
             const images = refImageUrls();
             if (!images.length) { message.warning('请先选择或上传至少一张角色参考图'); return; }
             // 复用图生图接口：多张参考图 + 一致性提示词走 Agnes extra_body.image。
+            // 参考图用途前缀放在提示词最前，明确告诉模型第 N 张图负责什么，避免多图特征串味。
             // 传 source 标记便于历史/后端识别这是本地实验的一致性模式（后端 whitelist 会忽略未知字段，不影响）。
-            doGenerate('/api/generate/image-to-image', { ...v, images, source: 'ref-consistency' }, formRefConsistency);
+            const prefix = buildRefRolePrefix();
+            doGenerate('/api/generate/image-to-image', {
+              ...v,
+              prompt: `${prefix}${String(v.prompt || '')}`,
+              images,
+              source: 'ref-consistency',
+            }, formRefConsistency);
           }}>
             <Alert
               type="warning" showIcon style={{ marginBottom: 16 }}
@@ -1141,19 +1174,25 @@ export default function GeneratePage() {
                   {refSelectedAssets.length > 0 && (
                     <Button type="link" size="small" onClick={refClearAssets}><DeleteOutlined /> 清空</Button>
                   )}
-                  <Text type="secondary" style={{ fontSize: 12 }}>建议同一角色的 1–3 张图；第 1 张身份权重最高</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>建议同一角色的 1–3 张图；顺序即 &lt;Picture N&gt;，可为每张图指定用途</Text>
                 </Space>
                 {refSelectedAssets.length > 0 && (
                   <div className="gen-sel">
-                    <span className="gen-sel__label">已选参考图（顺序即身份优先级）：</span>
+                    <span className="gen-sel__label">已选参考图（顺序即 &lt;Picture N&gt;，用途可单独指定）：</span>
                     <div className="gen-sel__row">
                       {refSelectedAssets.map((asset: any, idx: number) => (
-                        <div key={asset.id} className="gen-sel__item">
+                        <div key={asset.id} className="gen-sel__item" data-ref-role-item={idx + 1}>
                           <Image src={getUrl(asset.image_url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
                           <span className="gen-sel__order">{idx + 1}</span>
                           <Tooltip title="取消选择">
                             <CloseCircleOutlined className="gen-sel__x" onClick={() => refRemoveAsset(asset.id)} />
                           </Tooltip>
+                          <Select
+                            size="small" className="gen-sel__role" data-ref-role={idx + 1}
+                            value={refRoleOf('library', asset, idx)}
+                            onChange={(role) => setRefRole('library', asset, role)}
+                            options={refRoleOptions}
+                          />
                         </div>
                       ))}
                     </div>
@@ -1189,13 +1228,32 @@ export default function GeneratePage() {
               <Form.Item style={{ marginBottom: 16 }}>
                 <div style={{ marginBottom: 8 }}>
                   <Tag color="purple">{refUploadFileList.length}/{I2I_MAX_IMAGES} 张参考图</Tag>
-                  <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>建议同一角色的 1–3 张图</Text>
+                  <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>建议同一角色的 1–3 张图；顺序即 &lt;Picture N&gt;</Text>
                 </div>
                 <Dragger {...refUploadProps} listType="picture">
                   <p className="ant-upload-drag-icon"><InboxOutlined /></p>
                   <p className="ant-upload-text">点击或拖拽上传同一角色的参考图片（最多 {I2I_MAX_IMAGES} 张）</p>
-                  <p className="ant-upload-hint">支持 JPG / PNG，第 1 张身份权重最高</p>
+                  <p className="ant-upload-hint">支持 JPG / PNG，第 1 张默认锁五官身份，可在下方单独改用途</p>
                 </Dragger>
+                {refUploadFileList.filter((f: any) => f.status === 'done').length > 0 && (
+                  <div className="gen-sel gen-sel--upload">
+                    <span className="gen-sel__label">已上传参考图（顺序即 &lt;Picture N&gt;，用途可单独指定）：</span>
+                    <div className="gen-sel__row">
+                      {refUploadFileList.filter((f: any) => f.status === 'done').map((f: any, idx: number) => (
+                        <div key={f.uid} className="gen-sel__item" data-ref-role-item={idx + 1}>
+                          <Image src={getUrl(f.response?.url || f.url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <span className="gen-sel__order">{idx + 1}</span>
+                          <Select
+                            size="small" className="gen-sel__role" data-ref-role={idx + 1}
+                            value={refRoleOf('upload', f, idx)}
+                            onChange={(role) => setRefRole('upload', f, role)}
+                            options={refRoleOptions}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </Form.Item>
             )}
 
@@ -1203,11 +1261,11 @@ export default function GeneratePage() {
               <TextArea rows={3} placeholder="描述要改变的场景 / 动作 / 光线，例如：保持人物身份不变，站在雨夜霓虹街道里回眸" />
             </Form.Item>
 
-            {/* 结构化提示词构造器：把提示词拆成 5 维度，拼成模型易读的完整描述 */}
+            {/* 结构化提示词构造器：把提示词拆成 6 维度，拼成模型易读的完整描述 */}
             <div className="gen-struct">
               <Button type="text" size="small" block data-struct-toggle={structOpen ? '1' : '0'}
                 icon={<BulbOutlined />} onClick={() => setStructOpen((v) => !v)}>
-                {structOpen ? '收起' : '展开'}结构化提示词构造器（身份 / 场景 / 光线 / 质感 / 背景）
+                {structOpen ? '收起' : '展开'}结构化提示词构造器（身份 / 景别 / 场景 / 光线 / 质感 / 背景）
               </Button>
               {structOpen && (
                 <div className="gen-struct__body">
@@ -1229,26 +1287,11 @@ export default function GeneratePage() {
               )}
             </div>
 
-            {/* 质感 + 背景一键模板 */}
-            <div className="gen-presets gen-presets--quality">
-              <div className="gen-presets__bar"><span className="gen-quality__label">质感 + 背景模板</span></div>
-              <div className="gen-presets__chips">
-                {QUALITY_PRESETS.map((p) => (
-                  <span key={p.label} className="gen-presets__chip" data-quality-preset={p.label}
-                    onClick={() => formRefConsistency.setFieldsValue({ prompt: p.value })}>{p.label}</span>
-                ))}
-              </div>
-            </div>
-
             <Button block icon={<BulbOutlined />} style={{ marginBottom: 16 }}
               disabled={!refHasImages()}
               onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i')}>
               AI 反推参考图描述（基于参考图生成一致性提示词）
             </Button>
-            <PromptPresets
-              presets={CONSISTENCY_PRESETS}
-              onSelect={(v) => formRefConsistency.setFieldsValue({ prompt: v })}
-            />
 
             <div className="gen-params">
               <Form.Item name="model" label="生图模型" initialValue="agnes-image-2.5-flash" className="gen-field gen-field--model">

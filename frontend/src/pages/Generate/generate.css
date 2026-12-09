@@ -301,13 +301,15 @@
 .gen-presets__chip { font-size: var(--fs-xs); color: var(--text-secondary); padding: 3px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
 .gen-presets__chip:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-bg); }
 
-/* 参考图一致性（本地实验）：结构化提示词构造器 + 质感背景模板 */
+/* 参考图一致性（本地实验）：结构化提示词构造器 + 每张参考图用途下拉 */
 .gen-struct { margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
 .gen-struct__body { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface-2); }
 .gen-struct__field { display: flex; align-items: center; gap: 10px; }
 .gen-struct__label { flex: 0 0 68px; font-size: var(--fs-xs); color: var(--text-secondary); }
-.gen-quality__label { font-size: var(--fs-xs); color: var(--text-secondary); }
-.gen-presets--quality { margin-bottom: 12px; }
+.gen-sel--upload { margin-top: 12px; margin-bottom: 0; }
+.gen-sel__item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 118px; padding-bottom: 2px; }
+.gen-sel__role.ant-select { width: 112px; }
+.gen-sel__role .ant-select-selector { font-size: var(--fs-xs); }
 
 /* ---------- 预览弹窗内容（Modal 外壳交给 index.css 全局主题，这里只令牌化内部） ---------- */
 .gen-preview__stage {
