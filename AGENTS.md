@@ -1,5 +1,35 @@
 # 修复日志
 
+## 2026-12-09 15:50 画布阶段 2「生成接口 + Agent 编排」完成（本地已提交，未部署）
+> 用户批准「继续阶段2」后开工。仍只做本地改动与验证；**生产部署、GitHub 同步均未执行**。
+
+### 已落地（本地 commit `00dd437`，9 文件 +366/-31）
+- **后端补 3 个端点**：
+  - `POST /api/canvas/nodes/text`：复用 `AiService.chatCompletion` 写文本，不接积分扣费（当前无文本计费规则）。
+  - `POST /api/canvas/agent/plan`：LLM 输出 workflow JSON，限制 8 个节点、只允许 text/image/video/audio 四类，前端二次确认后才落节点。
+  - `GET /api/generate/tasks/:id`：Studio 节点轮询单任务用，返回与历史列表一致的任务字段（本人任务隔离）。
+- **文本节点**：「文本生成 / 发送」真调后端，结果回填 `params.text`；输入为空与超 10000 字有校验，生成中按钮禁用。
+- **图片节点**：文生图走 `/api/generate/text-to-image`，图生图/参考图走 `/api/generate/image-to-image`（需已有图片）；提交 `taskId` → 轮询 → completed 后把 `output_data` 首个 URL 写入 `source`。
+- **视频节点**：图生视频走 `/api/generate/image-to-video`，文生视频走 `/api/generate/text-to-video`；提交时带 ratio/resolution/duration，完成后回填视频 URL。
+- **Agent 节点**：对话后先弹「搭建方案」，列出节点类型与描述；用户点「确认搭建」才批量建节点，且只搭骨架、素材生成仍需单独确认积分。
+- **积分接真实**：前端读 `/api/generate/credit-rules`，按后端同口径预估（1K 图 5 分/张，720P 视频 20 分/5 秒）；生成前弹二次确认，生成中按钮禁用，失败提示后端友好错误。硬编码的 40/175 已移除。
+- **模型名对齐实际后端**：视觉稿里的 Qwen/PixVerse 标签不能调（后端有白名单），改为实际可用项——图片 `agnes-image-2.5-flash / 2.1-flash`，视频「系统默认模型」（不传 model，走后端默认线路）；文本默认标签「DeepSeek V3.2（默认）」不传 model。老项目打开时自动归一化旧模型值。
+- **音频节点**：保持只上传；`StudioNode` 上传写 `source.url + file_name`，后端 `renderWorkflow` 已确认从 `audio[].source.url` 读音轨，未接任何生成模型。
+
+### 验证（全绿）
+- 后端：`tsc -p tsconfig.build.json --noEmit` 通过；`jest --runInBand` **79/79 PASS**。
+- 前端：`npm run build` 通过。
+- 浏览器阶段2探针 `Temp/qwenwork/studio1209/probe-stage2.cjs`：**9/9 PASS，0 pageerror**，覆盖真实积分预估、文本回填、图片/视频提交→确认→轮询→回填、Agent 方案批量搭节点（5→8）。
+- 阶段1探针回归：**16/16 PASS**。截图：`Temp/qwenwork/studio1209/studio-stage2.png`。
+- 测试服务已停止（5173）。
+
+### 下一阶段（阶段 3：左侧浮层/右上弹窗深化 + 整体验收，等用户批准再开工）
+1. **素材库 / 历史记录接真实 API**：素材库接 `/api/global-assets`，历史记录接 `/api/generate/tasks`、按图片/视频/音频筛选并支持一键回填到节点。
+2. **时间轴浮层**：按 workflow 主链生成 00:00–00:15 刻度与视频轨，支持节点排序 / 时长调整；创作工坊继续保持搜索+分组+占位。
+3. **搜索画布 / 积分详情**：搜索按节点名、提示词、类型真实筛选；积分详情接现有积分明细/发放记录接口，会员方案仍只展示不接支付。
+4. **剪辑页占位**：新增普通用户可访问的简版占位页，入口仍从左侧「剪辑」跳转；多轨编辑器后续单独做。
+5. **整体验收**：五类节点 + 六浮层 + 工具栏 + 弹窗全链路跑通后再讨论生产部署；部署前须建回滚点并征得用户同意。
+
 ## 2026-12-09 15:15 画布阶段 1「界面骨架 + 五类节点 UI」完成（本地已提交，未部署）
 > 断点续作：按 12-08 记录的默认方案开工。今日只做本地改动与验证；**生产部署、GitHub 同步均未执行**（GitHub 连接器当前不可用，本机 push 仍不可用）。
 
