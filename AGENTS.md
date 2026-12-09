@@ -1,5 +1,28 @@
 # 修复日志
 
+## 2026-12-09 15:15 画布阶段 1「界面骨架 + 五类节点 UI」完成（本地已提交，未部署）
+> 断点续作：按 12-08 记录的默认方案开工。今日只做本地改动与验证；**生产部署、GitHub 同步均未执行**（GitHub 连接器当前不可用，本机 push 仍不可用）。
+
+### 已落地（本地 commit `253a4aa`，9 文件 +1835/-5）
+- **新路由**：`/canvas/editor/:id` 切换到新版 `StudioEditor`；旧工作台保留在 `/canvas/legacy/:id`，旧项目数据与渲染逻辑不受影响。
+- **画布骨架**：深色点阵舞台、明暗切换、顶部返回/项目名/右上四胶囊（搜索/积分/会员/个人中心）、左侧 6 按钮竖轨、底部 10 项胶囊工具栏（选择/拖动/缩放/比例/适应/隐藏连线/明暗/撤销/重做）。中间 5 个模板卡按用户要求**不做**；右下全局 Agent 入口取消。
+- **五类节点**：文本 / 图片 / 视频 / 音频 / Agent 全部可添加、拖动、连线、删除，且带内联面板。文本可输入并带 DeepSeek V3.2 下拉；图片带文生图/图生图/参考图、Qwen Image 3.0 Pro、比例、数量、40 积分；视频带图生视频/文生视频、PixVerse V6 Max、16:9/5S/720P、175 积分；音频严格**只上传**，明确标注"合成模型暂未接入"；Agent 带技能位、对话输入与 Agent 模式/询问。
+- **数据兼容**：`nodes` JSON 增加 `schema:'studio'` 标记；老项目自动迁移为 studio 节点布局；新增 `agent` 节点类型，effect/output 仅兼容历史数据、新画布不显示。上传走 `/api/media/upload`，保存/渲染复用 `/api/canvas/projects`，渲染校验跳过 agent/audio 等非渲染节点。右上角积分读 `/api/user/profile` 真实值。
+- **占位边界**：创作工坊 20+ 工具只做搜索+分组+点击提示"即将支持"；素材库/时间轴/历史记录做界面骨架；剪辑按钮跳 `/editor`；会员方案只展示；生成按钮暂提示"接口下一阶段接入"。
+
+### 验证（全绿）
+- `npm run build`：tsc + vite build 通过。
+- 无头浏览器回归 `Temp/qwenwork/studio1209/probe-stage1.cjs`：**16/16 PASS**，0 pageerror。覆盖五类节点添加、文本/Agent 内联输入、视频 tab 切换、音频仅上传、明暗切换、隐藏连线、缩放/适应、保存写入 studio schema、刷新后节点恢复。
+- 截图：`Temp/qwenwork/studio1209/studio-stage1-dark.png` / `studio-stage1.png`。
+- 测试服务已停止（5173）。
+
+### 下一阶段（阶段 2：接现有生成接口 + Agent 编排，等用户批准再开工）
+1. **文本节点**：新增轻量 `POST /api/canvas/nodes/text`，复用 `AiService.chatCompletion`，结果写回 `params.text`；模型下拉与字数上限校验沿用节点参数。
+2. **图片 / 视频节点**：对接 `/api/generate/text-to-image`、`image-to-image`、`text-to-video`、`image-to-video`；提交任务→轮询 `/api/generate/tasks/:id`→completed 后把 URL 写入节点 `source`；生成前走 `estimateCreditCost` 预估 + 二次确认，失败写友好错误。
+3. **音频节点**：保持只上传，确认 `/api/media/upload` 返回的 url 可直接进渲染音轨；不接任何生成模型。
+4. **Agent 节点**：新增 `POST /api/canvas/agent/plan`，LLM 输出 workflow JSON（节点类型/数量/参数/位置），前端按方案批量搭节点；坚持"方案→确认→落节点"两步，素材生成仍走积分预估。
+5. **整体验收**：五类节点端到端联调成功后，再做左侧 6 浮层与右上弹窗的深化（素材库/历史记录接真实 API、积分明细接现有接口、会员只展示）。
+
 ## 2026-12-08 18:30 画布改造 · 已确认方案，待 12-09 开工（今日仅收尾，不开发）
 
 ### 已完成的小改动（本地，未部署）
