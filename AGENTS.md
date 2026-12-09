@@ -15,6 +15,7 @@
 - 无头浏览器回归 `Temp/qwenwork/studio1209/probe-stage1.cjs`：**16/16 PASS**，0 pageerror。覆盖五类节点添加、文本/Agent 内联输入、视频 tab 切换、音频仅上传、明暗切换、隐藏连线、缩放/适应、保存写入 studio schema、刷新后节点恢复。
 - 截图：`Temp/qwenwork/studio1209/studio-stage1-dark.png` / `studio-stage1.png`。
 - 测试服务已停止（5173）。
+- 15:22 追加修复：视频节点「图生视频 / 文生视频」两个 tab 原先只有自定义 class 无 CSS，落成浏览器默认按钮；已补分段背景、hover 与激活态紫色下划线。`npm run build` 与 16/16 回归复验通过，截图已更新。**阶段 2 暂未开工，等用户确认。**
 
 ### 下一阶段（阶段 2：接现有生成接口 + Agent 编排，等用户批准再开工）
 1. **文本节点**：新增轻量 `POST /api/canvas/nodes/text`，复用 `AiService.chatCompletion`，结果写回 `params.text`；模型下拉与字数上限校验沿用节点参数。
