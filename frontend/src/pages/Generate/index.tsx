@@ -25,6 +25,15 @@ const I2I_RATIOS = ['3:4', '9:16', '1:1', '4:3', '16:9', '2:3', '3:2', '21:9'];
 /** 图片生图片：参考图上限（官方体验价第 4 张起也免费，文档未写硬上限） */
 const I2I_MAX_IMAGES = 9;
 
+/**
+ * 参考图一致性（本地实验功能，测试中，后续开发 LoRA）
+ * - 仅本地开发态可见：import.meta.env.DEV 在生产构建中为 false，模式卡片与表单会自动隐藏，不会上线生产。
+ * - 后端复用 /api/generate/image-to-image（多参考图走 extra_body.image），不新增接口、不接新 provider、不动计费规则。
+ * - 与四生图/视频模式同级的第五张卡片；独立表单状态，不与其他模式串图。
+ * ⚠️ 未经用户明确批准，不要把本模式带到生产构建或画布编辑器。
+ */
+const REF_CONSISTENCY_LOCAL_ONLY = import.meta.env.DEV;
+
 const IMAGE_PRESETS = [
   { label: '角色立绘', value: '一个全身角色形象，动态姿势，精致的服装细节，明亮的色彩，高品质，面部细节丰富，工作室灯光' },
   { label: '场景背景', value: '精致的场景背景，广角视角，环境细节丰富，氛围光影，色彩鲜明，高分辨率' },
@@ -41,6 +50,16 @@ const VIDEO_PRESETS = [
   { label: '情感独白', value: '角色面部特写，背景柔焦，情感表情，镜头缓慢推进，亲密氛围' },
   { label: '追逐奔跑', value: '角色在环境中奔跑，手持镜头风格，动态运动，环境快速掠过，急促节奏' },
   { label: '转场过渡', value: '平滑的转场镜头，镜头飞过环境，无缝移动，电影感流畅，建立上下文' },
+];
+
+/** 参考图一致性专用提示词：强调"保持参考图角色身份，只换场景/动作/光线" */
+const CONSISTENCY_PRESETS = [
+  { label: '换场景', value: '保持参考图中人物的面部、发型、体型与服装细节完全一致，仅更换场景为背景环境，光线自然，写真级质感' },
+  { label: '换动作', value: '保持参考图中人物的面部特征、发型、服装配色与配饰完全一致，仅改变肢体动作与姿态，动作自然' },
+  { label: '换光线', value: '保持参考图中人物身份、五官与穿着不变，仅改为电影级布光，戏剧性光影，氛围感强' },
+  { label: '半身特写', value: '参考图角色的半身特写，严格保持五官、发型、表情特征与服装一致，浅景深背景虚化' },
+  { label: '全身立绘', value: '参考图角色的全身立绘，严格保持面部、发型、配饰与服装配色一致，干净背景，动态姿势' },
+  { label: '换画风', value: '保持参考图角色身份不变，转为 anime 插画风格，五官与服装配色保持一致' },
 ];
 
 function PromptPresets({ presets, onSelect, smartGenerate, hasImages, smartPlan, prompt, smartPlanLoading }: {
@@ -164,6 +183,14 @@ export default function GeneratePage() {
   const modelImageToImage = Form.useWatch('model', formImageToImage) || 'agnes-image-2.5-flash';
   const i2iImageSizeWatch = Form.useWatch('image_size', formImageToImage) || '1K';
 
+  // 参考图一致性（本地实验）：再次独立一套状态，避免与 i2i / i2v 串图
+  const [formRefConsistency] = Form.useForm();
+  const [refAssetSource, setRefAssetSource] = useState<'upload' | 'library'>('library');
+  const [refUploadFileList, setRefUploadFileList] = useState<any[]>([]);
+  const [refSelectedAssets, setRefSelectedAssets] = useState<any[]>([]);
+  const modelRefConsistency = Form.useWatch('model', formRefConsistency) || 'agnes-image-2.5-flash';
+  const refImageSizeWatch = Form.useWatch('image_size', formRefConsistency) || '1K';
+
   // 使用 Form.useWatch 让 prompt 值变成响应式，按钮状态才能实时更新
   const promptTextToImage = Form.useWatch('prompt', formTextToImage) || '';
   const promptTextToVideo = Form.useWatch('prompt', formTextToVideo) || '';
@@ -253,6 +280,13 @@ export default function GeneratePage() {
       fetchGlobalAssets(assetTab);
     }
   }, [i2iAssetSource, assetTab, fetchGlobalAssets]);
+
+  // 参考图一致性同样复用只读资产列表
+  useEffect(() => {
+    if (refAssetSource === 'library') {
+      fetchGlobalAssets(assetTab);
+    }
+  }, [refAssetSource, assetTab, fetchGlobalAssets]);
 
   // 预览弹窗多图左右键切换
   useEffect(() => {
@@ -549,6 +583,58 @@ export default function GeneratePage() {
   };
   const i2iRemoveAsset = (id: number) => setI2iSelectedAssets(i2iSelectedAssets.filter((a: any) => a.id !== id));
   const i2iClearAssets = () => setI2iSelectedAssets([]);
+
+  // ─── 参考图一致性：独立上传/选择逻辑（本地实验，复用 i2i 后端接口）───────
+  const refUploadProps = {
+    name: 'file',
+    multiple: true,
+    maxCount: I2I_MAX_IMAGES,
+    fileList: refUploadFileList,
+    onChange(info: any) {
+      const list = info.fileList.slice(-I2I_MAX_IMAGES);
+      setRefUploadFileList(list);
+      const urls = list.filter((f: any) => f.status === 'done').map((f: any) => f.response?.url || f.url);
+      formRefConsistency.setFieldsValue({ images: urls });
+    },
+    customRequest: async (options: any) => {
+      const formData = new FormData();
+      formData.append('file', options.file);
+      try {
+        const { data } = await api.post('/api/media/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        options.onSuccess(data);
+      } catch (err: any) {
+        options.onError(err);
+      }
+    },
+    onRemove: (file: any) => {
+      const list = refUploadFileList.filter((f: any) => f.uid !== file.uid);
+      setRefUploadFileList(list);
+      const urls = list.filter((f: any) => f.status === 'done').map((f: any) => f.response?.url || f.url);
+      formRefConsistency.setFieldsValue({ images: urls });
+    },
+  };
+  const refImageUrls = () => refAssetSource === 'library'
+    ? refSelectedAssets.map((a: any) => a.image_url)
+    : refUploadFileList.filter((f: any) => f.status === 'done').map((f: any) => f.response?.url || f.url);
+  const refHasImages = () => refAssetSource === 'library'
+    ? refSelectedAssets.length > 0
+    : refUploadFileList.some((f: any) => f.status === 'done');
+  const refToggleAsset = (asset: any) => {
+    const exists = refSelectedAssets.find((a: any) => a.id === asset.id);
+    if (exists) {
+      setRefSelectedAssets(refSelectedAssets.filter((a: any) => a.id !== asset.id));
+    } else {
+      if (refSelectedAssets.length >= I2I_MAX_IMAGES) {
+        message.warning(`最多只能选择${I2I_MAX_IMAGES}张图片`);
+        return;
+      }
+      setRefSelectedAssets([...refSelectedAssets, asset]);
+    }
+  };
+  const refRemoveAsset = (id: number) => setRefSelectedAssets(refSelectedAssets.filter((a: any) => a.id !== id));
+  const refClearAssets = () => setRefSelectedAssets([]);
 
   const renderForm = (mode: string) => {
     switch (mode) {
@@ -943,6 +1029,133 @@ export default function GeneratePage() {
             </Form.Item>
           </Form>
         );
+
+      case 'reference-consistency':
+        return (
+          <Form form={formRefConsistency} layout="vertical" onFinish={(v) => {
+            const images = refImageUrls();
+            if (!images.length) { message.warning('请先选择或上传至少一张角色参考图'); return; }
+            // 复用图生图接口：多张参考图 + 一致性提示词走 Agnes extra_body.image。
+            // 传 source 标记便于历史/后端识别这是本地实验的一致性模式（后端 whitelist 会忽略未知字段，不影响）。
+            doGenerate('/api/generate/image-to-image', { ...v, images, source: 'ref-consistency' }, formRefConsistency);
+          }}>
+            <Alert
+              type="warning" showIcon style={{ marginBottom: 16 }}
+              message="参考图一致性 · 测试中"
+              description="本模式仅本地可用，用于验证 Agnes 参考图一致性效果，后续将开发 LoRA 训练。请提供同一角色的 1–3 张参考图，提示词里描述要改变的场景/动作/光线，模型会保持角色身份不变。当前不接入画布、不上线生产。"
+            />
+            <Form.Item label="角色参考图来源" style={{ marginBottom: 8 }}>
+              <Segmented value={refAssetSource} onChange={(v) => {
+                setRefAssetSource(v as 'upload' | 'library');
+                setRefUploadFileList([]);
+                setRefSelectedAssets([]);
+                formRefConsistency.setFieldsValue({ images: [] });
+              }} options={[{ label: '📚 大资产库', value: 'library' }, { label: '📁 本地上传', value: 'upload' }]} />
+            </Form.Item>
+
+            {refAssetSource === 'library' ? (
+              <Form.Item style={{ marginBottom: 16 }}>
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Tag color="purple">{refSelectedAssets.length}/{I2I_MAX_IMAGES} 张参考图</Tag>
+                  {refSelectedAssets.length > 0 && (
+                    <Button type="link" size="small" onClick={refClearAssets}><DeleteOutlined /> 清空</Button>
+                  )}
+                  <Text type="secondary" style={{ fontSize: 12 }}>建议同一角色的 1–3 张图；第 1 张身份权重最高</Text>
+                </Space>
+                {refSelectedAssets.length > 0 && (
+                  <div className="gen-sel">
+                    <span className="gen-sel__label">已选参考图（顺序即身份优先级）：</span>
+                    <div className="gen-sel__row">
+                      {refSelectedAssets.map((asset: any, idx: number) => (
+                        <div key={asset.id} className="gen-sel__item">
+                          <Image src={getUrl(asset.image_url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <span className="gen-sel__order">{idx + 1}</span>
+                          <Tooltip title="取消选择">
+                            <CloseCircleOutlined className="gen-sel__x" onClick={() => refRemoveAsset(asset.id)} />
+                          </Tooltip>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="gen-asset">
+                  <Segmented
+                    className="gen-asset__tabs"
+                    value={assetTab}
+                    onChange={(v) => setAssetTab(v as 'character' | 'scene' | 'prop')}
+                    options={[{ label: '👤 人物', value: 'character' }, { label: '🌄 场景', value: 'scene' }, { label: '📦 道具', value: 'prop' }]}
+                  />
+                  {assetsLoading ? (
+                    <div className="gen-asset__hint">加载中...</div>
+                  ) : globalAssets.length === 0 ? (
+                    <Empty description="暂无可用资产" style={{ padding: 20 }} />
+                  ) : (
+                    <div className="gen-asset__grid">
+                      {globalAssets.map((asset) => {
+                        const isSelected = refSelectedAssets.some((a: any) => a.id === asset.id);
+                        return (
+                          <div key={asset.id} className="gen-asset__cell" data-on={isSelected ? '1' : '0'} data-dim={!isSelected && refSelectedAssets.length >= I2I_MAX_IMAGES ? '1' : '0'} onClick={() => refToggleAsset(asset)}>
+                            <Image src={getUrl(asset.image_url)} alt={asset.name} width={112} height={112} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                            <div className="gen-asset__name">{asset.name}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </Form.Item>
+            ) : (
+              <Form.Item style={{ marginBottom: 16 }}>
+                <div style={{ marginBottom: 8 }}>
+                  <Tag color="purple">{refUploadFileList.length}/{I2I_MAX_IMAGES} 张参考图</Tag>
+                  <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>建议同一角色的 1–3 张图</Text>
+                </div>
+                <Dragger {...refUploadProps} listType="picture">
+                  <p className="ant-upload-drag-icon"><InboxOutlined /></p>
+                  <p className="ant-upload-text">点击或拖拽上传同一角色的参考图片（最多 {I2I_MAX_IMAGES} 张）</p>
+                  <p className="ant-upload-hint">支持 JPG / PNG，第 1 张身份权重最高</p>
+                </Dragger>
+              </Form.Item>
+            )}
+
+            <Form.Item name="prompt" label="一致性描述" rules={[{ required: true, message: '请输入要改变的内容' }]}>
+              <TextArea rows={3} placeholder="描述要改变的场景 / 动作 / 光线，例如：保持人物身份不变，站在雨夜霓虹街道里回眸" />
+            </Form.Item>
+            <Button block icon={<BulbOutlined />} style={{ marginBottom: 16 }}
+              disabled={!refHasImages()}
+              onClick={() => generateSmartDescription(formRefConsistency, refImageUrls(), 'i2i')}>
+              AI 反推参考图描述（基于参考图生成一致性提示词）
+            </Button>
+            <PromptPresets
+              presets={CONSISTENCY_PRESETS}
+              onSelect={(v) => formRefConsistency.setFieldsValue({ prompt: v })}
+            />
+
+            <div className="gen-params">
+              <Form.Item name="model" label="生图模型" initialValue="agnes-image-2.5-flash" className="gen-field gen-field--model">
+                <Select options={[
+                  { label: 'Agnes Image 2.5 Flash（推荐）', value: 'agnes-image-2.5-flash' },
+                  { label: 'Agnes Image 2.1 Flash', value: 'agnes-image-2.1-flash' },
+                ]} />
+              </Form.Item>
+              <Form.Item name="image_size" label="强度" initialValue="1K" className="gen-field">
+                <Segmented options={[1, 2, 3, 4].map(n => ({ label: `${n}K`, value: `${n}K` }))} />
+              </Form.Item>
+              <Form.Item name="ratio" label="比例" initialValue="3:4" className="gen-field gen-field--ratio">
+                <Select options={I2I_RATIOS.map(r => ({ label: `${r} ${RATIO_LABELS[r] || ''}`.trim(), value: r }))} />
+              </Form.Item>
+            </div>
+            <Form.Item className="gen-actions">
+              <Button type="primary" htmlType="submit" icon={<SendOutlined />} loading={loading} size="large">生成一致性图片</Button>
+              <div className="gen-actions__meta">
+                <Tag color="purple" className="gen-actions__model">{modelRefConsistency} · 测试中</Tag>
+                {creditRules && (
+                  <Text className="gen-actions__cost">预计扣费 {creditRules.image_per_image * (creditRules.image_size_multipliers?.[refImageSizeWatch] ?? 1)} 积分（参考图不额外计费）</Text>
+                )}
+              </div>
+            </Form.Item>
+          </Form>
+        );
       default:
         return null;
     }
@@ -1130,6 +1343,7 @@ export default function GeneratePage() {
     'text-to-video': { title: '文字生视频', hint: '描述画面动作与运镜，时长按每 5 秒叠加计费' },
     'image-to-video': { title: '图片生视频', hint: '先选参考图，再补一句动作描述' },
     'image-to-image': { title: '图片生图片', hint: '支持多张参考图，可指定构图与服装' },
+    'reference-consistency': { title: '参考图一致性', hint: '🧪 测试中 · 后续开发 LoRA｜保持角色身份，只换场景动作' },
   };
   // 历史条真实缩略图：图片读 output_data 数组首项 url，视频优先用 cover_url 封面；
   // 兼容旧字段 results 与探针 mock。未完成任务返回空 → 回落类型图标。统一套 getUrl 兼容生产相对路径。
@@ -1150,6 +1364,8 @@ export default function GeneratePage() {
     { key: 'text-to-video', label: '🎬 文字生视频' },
     { key: 'image-to-video', label: '🖼 图片生视频' },
     { key: 'image-to-image', label: '🖼 图片生图片' },
+    // 本地实验模式：生产构建下 REF_CONSISTENCY_LOCAL_ONLY=false，不进入 tabItems，界面不显示
+    ...(REF_CONSISTENCY_LOCAL_ONLY ? [{ key: 'reference-consistency', label: '🧪 参考图一致性' }] : []),
   ];
   const sidebarItems = history.slice(0, 3);
 
@@ -1159,7 +1375,7 @@ export default function GeneratePage() {
       <div className="gen-topbar">
         <div className="gen-topbar__lead">
           <span className="gen-topbar__title">AI 生成工作台</span>
-          <span className="gen-topbar__sub">文生图 · 文生视频 · 图生图 · 图生视频，四种模式一站出片</span>
+          <span className="gen-topbar__sub">文生图 · 文生视频 · 图生图 · 图生视频{REF_CONSISTENCY_LOCAL_ONLY ? ' · 参考图一致性（测试中）' : ''}，一站出片</span>
         </div>
       </div>
 
@@ -1215,6 +1431,9 @@ export default function GeneratePage() {
               <div className="gen-form" style={{ display: tabKey === 'text-to-video' ? 'block' : 'none' }}>{renderForm('text-to-video')}</div>
               <div className="gen-form" style={{ display: tabKey === 'image-to-video' ? 'block' : 'none' }}>{renderForm('image-to-video')}</div>
               <div className="gen-form" style={{ display: tabKey === 'image-to-image' ? 'block' : 'none' }}>{renderForm('image-to-image')}</div>
+              {REF_CONSISTENCY_LOCAL_ONLY && (
+                <div className="gen-form" style={{ display: tabKey === 'reference-consistency' ? 'block' : 'none' }}>{renderForm('reference-consistency')}</div>
+              )}
             </div>
           </section>
 

@@ -26,10 +26,11 @@
 .gen-topbar__title { font-size: var(--fs-xl); font-weight: 650; color: var(--text); letter-spacing: .01em; }
 .gen-topbar__sub { font-size: var(--fs-sm); color: var(--text-muted); }
 
-/* 模式选择：四张卡片（图标 + 名称 + 场景说明），选中高亮，取代原右上角分段控件 */
+/* 模式选择：四张卡片（图标 + 名称 + 场景说明），选中高亮，取代原右上角分段控件。
+   参考图一致性为本地实验的第五张卡片：auto-fit 让 4/5 张都能自适应铺满一行。 */
 .gen-modes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--sp-3);
   flex-shrink: 0;
 }
@@ -67,7 +68,7 @@
   background: var(--grad-brand);
   box-shadow: var(--glow);
 }
-/* 窄屏：四卡转 2×2 */
+/* 窄屏：卡片转 2 列 */
 .gen-modes[data-mobile="1"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .gen-body {
