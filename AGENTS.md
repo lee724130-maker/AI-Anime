@@ -1,5 +1,33 @@
 # 修复日志
 
+## 2026-12-09 18:55 参考图一致性模式正式上线生产（用户明确批准，已验收）
+> 用户确认「完整跑通、效果测试通过」，批准上线，并要求改简介：去掉「测试中 / 后续开发 LoRA」，只保留「保持角色身份，只换场景动作」并优化说明。今天做完上线与收尾，后续工作明天再开。
+
+### 改动（本地 commit `a8b011a`，2 文件 +16/-18）
+- `REF_CONSISTENCY_LOCAL_ONLY = import.meta.env.DEV` → `REF_CONSISTENCY_ENABLED = import.meta.env.VITE_ENABLE_REF_CONSISTENCY !== 'false'`：生产默认开启；紧急下线时构建时设 `VITE_ENABLE_REF_CONSISTENCY=false` 即可隐藏入口（回滚开关）。
+- 卡片/表单/Tag/顶栏所有「🧪 测试中 · 后续开发 LoRA · 不上线生产」文案清除。正式简介：卡片「保持角色身份，只换场景动作 · 可为每张参考图指定用途」；表单说明「上传同一角色的 1–3 张参考图，为每张图指定用途，模型会保持角色身份，只换场景、动作与光线。可用结构化构造器设定景别、场景、光线、质感与背景，AI 反推会把这些目标一起写进提示词。」
+- 移除源码/CSS 注释里「本地实验」字样。
+
+### 验证与部署（全绿）
+- 本地：前后端 tsc、前端 build、后端 jest 79/79；dev 探针 `probe-gen-roles` 11/11 + `probe-gen-smart-roles` 5/5；生产预览探针 `probe-gen-prod-visible` **5/5**（5 卡片、文案正确、无测试字样、0 pageerror）。
+- 回滚点：`rollback/20261209-185500-pre-ref-consistency/`（backend env 600 + 前后端 dist，gzip -t 通过）。
+- 部署包本地/远端 SHA256 一致；后端只切 3 个变更 js（+map），`node --check` 全过；前端覆盖式发布保留 google 校验文件 1 个。
+- `pm2 restart ai-anime-backend --update-env`：restarts **79 → 80**，online；site=200、api=401；前端入口 `index-BmviiqR5.js` → `index-DG3Ff5El.js`。
+- 生产 UI 探针 `Temp/qwenwork/deploy1209/prod-ui-probe.cjs` **7/7 PASS**：5 卡片、正式文案、构造器/生成按钮可见、0 pageerror；截图 `prod-ref-consistency.png`。
+- 生产代码确认：后端新提示词 marker 各 1 处，前端新文案在 `Generate-C2qn3ekn.js`；支付宝 SDK 初始化日志正常，error.log 仍停在 10-31 无新错。临时 token / 包 / 脚本已双向清理，回滚点保留。
+- 本轮无 DB 结构变更、未改支付/积分规则、未接新 provider。**GitHub 未推送**（用户未授权）。
+
+## ⚠️ 待修 Bug（2026-12-09 18:50 用户实测，明天处理，今天不动）
+**现象**：参考图一致性模式下，把图 3 的用途选为「场景 / 背景」，AI 反推提示词里确实写了「以参考图图 3 作为背景」，但最终生成出的图片**并没有使用图 3 的背景**，背景与参考图不一致。
+
+**已知上下文**：
+- 用途下拉选 `scene` 后，反推提示词会输出「背景采用图3的赛博朋克雨夜街道…」（18:31 真实验证过）。
+- 提交时前端会把 `Use <Picture N> as ... reference.` 用途前缀拼到 prompt 最前，再走 `/api/generate/image-to-image`，多图经 `prepareReferenceImages()` 转 data URI、由 `extra_body.image` 传给 Agnes。
+- 后端 i2i 的 system prompt 里，若 roles 含 `scene` 已取消强制纯色背景。
+- 怀疑方向（明天排查，不要直接下结论）：① Agnes 图生图对「指定某张参考图作为背景」的遵循度有限，自然语言 `<Picture 3>` 前缀可能不足以锁定背景；② 多图压缩/顺序在 `extra_body.image` 里是否与 `<Picture N>` 序号对齐；③ 反推输出的中文「以图3为背景」与前缀英文描述重复或冲突；④ 参考图数量增加导致背景特征被角色特征稀释。
+
+**相关文件**：`frontend/src/pages/Generate/index.tsx`（`buildRefRolePrefix` / `buildStructuredPrompt` / 提交 onFinish）、`backend/src/modules/generate/generate.service.ts`（`prepareReferenceImages` / `imageToImage`）、`backend/src/utils/ai-service.util.ts`（i2i 反推 prompt）。探针 `Temp/qwenwork/studio1209/probe-gen-roles.cjs`、`probe-gen-smart-roles.cjs`。
+
 ## 2026-12-09 18:31 AI 反推融合结构化构造器选中的生成目标（本地实验，已提交）
 > 用户提议：在构造器选好身份/景别/场景/光线/质感/背景后，点 AI 反推应「参考图 + 构造器选项」一起反推，让目的更准确。评估后采纳：当前反推只回答「图里有什么」，加入构造器目标后变成「按我的目标提取并生成」，可省掉二次拼接。仅影响一致性模式，其他模式不传新参数。
 
