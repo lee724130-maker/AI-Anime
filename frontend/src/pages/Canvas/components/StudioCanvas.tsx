@@ -21,6 +21,8 @@ interface Props {
   onAddNode: (type: StudioNodeType, pos: { x: number; y: number }) => void;
   onUpload: (nodeId: string, type: StudioNodeType, file: File) => void;
   onGenerate: (node: WFNode) => void;
+  busyNodeIds: string[];
+  nodeCost: (node: WFNode) => number;
   onSnapshot: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -43,8 +45,8 @@ interface Rect { x: number; y: number; w: number; h: number; }
 
 export default function StudioCanvas({
   workflow, selectedIds, onSelect, onChange, onUpdateNode, onRemove,
-  onAddNode, onUpload, onGenerate, onSnapshot, onUndo, onRedo, canUndo, canRedo,
-  showEdges, onToggleEdges, mode, onToggleTheme, onRequestAdd,
+  onAddNode, onUpload, onGenerate, busyNodeIds, nodeCost, onSnapshot,
+  onUndo, onRedo, canUndo, canRedo, showEdges, onToggleEdges, mode, onToggleTheme, onRequestAdd,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ x: 100, y: 70, zoom: 0.78 });
@@ -392,6 +394,8 @@ export default function StudioCanvas({
                 node={n} index={index}
                 selected={selectedIds.includes(n.id)}
                 inMarquee={marqueeIds.includes(n.id)}
+                busy={busyNodeIds.includes(n.id)}
+                cost={nodeCost(n)}
                 onChange={onUpdateNode}
                 onRemove={(id) => { onSnapshot(); onRemove(id); }}
                 onUpload={onUpload}

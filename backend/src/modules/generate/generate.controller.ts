@@ -101,6 +101,12 @@ export class GenerateController {
     return this.generateService.listTasks(req.user.id, page || 1, limit || 20, type || '', status || '');
   }
 
+  /** Studio 画布节点生成后轮询用；放在 tasks/:id/retry 之前不影响 POST 路由 */
+  @Get('tasks/:id')
+  getTask(@Req() req, @Param('id', ParseIntPipe) id: number) {
+    return this.generateService.getTask(req.user.id, id);
+  }
+
   @Get('credit-rules')
   creditRules() {
     return this.generateService.getCreditRules();

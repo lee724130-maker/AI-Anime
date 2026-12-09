@@ -242,6 +242,7 @@
 }
 .studio-node.is-selected { box-shadow: 0 0 0 2px var(--s-brand), 0 10px 26px rgba(0,0,0,.34); }
 .studio-node.is-marquee { box-shadow: 0 0 0 2px var(--s-brand); }
+.studio-node button:disabled { opacity: .5; cursor: not-allowed; }
 .studio-node__header {
   height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 9px;
   color: #fff; font-size: 11px;

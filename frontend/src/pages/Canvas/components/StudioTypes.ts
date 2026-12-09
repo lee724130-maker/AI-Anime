@@ -32,16 +32,16 @@ export function makeStudioNode(
     params: {},
   };
   if (type === 'text') {
-    node.params = { text: '', model: 'DeepSeek V3.2', maxChars: 10000, duration: 3 };
+    node.params = { text: '', model: 'DeepSeek V3.2（默认）', maxChars: 10000, duration: 3 };
   } else if (type === 'image') {
     node.params = {
-      prompt: '', mode: 'text2image', model: 'Qwen Image 3.0 Pro',
-      ratio: '1:1', count: 1, credits: 40, duration: 3,
+      prompt: '', mode: 'text2image', model: 'agnes-image-2.5-flash',
+      ratio: '1:1', count: 1, credits: 0, duration: 3,
     };
   } else if (type === 'video') {
     node.params = {
-      prompt: '', mode: 'image2video', model: 'PixVerse V6 Max',
-      ratio: '16:9', seconds: 5, resolution: '720P', credits: 175, duration: 5,
+      prompt: '', mode: 'image2video', model: '系统默认模型',
+      ratio: '16:9', seconds: 5, resolution: '720P', credits: 0, duration: 5,
     };
   } else if (type === 'audio') {
     node.params = { file_name: '', duration: 3 };
@@ -54,6 +54,10 @@ export function makeStudioNode(
   return node;
 }
 
+export const STUDIO_TEXT_MODELS = ['DeepSeek V3.2（默认）', 'GLM-5.2', 'Qwen Plus'] as const;
+export const STUDIO_IMAGE_MODELS = ['agnes-image-2.5-flash', 'agnes-image-2.1-flash'] as const;
+export const STUDIO_VIDEO_MODELS = ['系统默认模型'] as const;
+
 /** 老项目里的节点补 studio 默认参数；effect/output 保留数据但不在新画布显示 */
 export function normalizeStudioNode(node: WFNode, index: number): WFNode {
   const col = index % 3;
@@ -63,6 +67,17 @@ export function normalizeStudioNode(node: WFNode, index: number): WFNode {
     : { x: 120 + col * (STUDIO_NODE_WIDTH + 80), y: 80 + row * (STUDIO_NODE_H + 90) };
   if (isStudioNodeType(node.type)) {
     const fresh = makeStudioNode(node.type, pos, index);
+    const params: Record<string, any> = { ...fresh.params, ...(node.params || {}) };
+    // 12-08 视觉稿里的模型名只用于展示；实际后端只认这些标识，老值统一回落默认值。
+    if (node.type === 'text' && !(STUDIO_TEXT_MODELS as readonly string[]).includes(params.model)) {
+      params.model = STUDIO_TEXT_MODELS[0];
+    }
+    if (node.type === 'image' && !(STUDIO_IMAGE_MODELS as readonly string[]).includes(params.model)) {
+      params.model = STUDIO_IMAGE_MODELS[0];
+    }
+    if (node.type === 'video' && !(STUDIO_VIDEO_MODELS as readonly string[]).includes(params.model)) {
+      params.model = STUDIO_VIDEO_MODELS[0];
+    }
     return {
       ...fresh,
       ...node,
@@ -70,7 +85,7 @@ export function normalizeStudioNode(node: WFNode, index: number): WFNode {
       position: pos,
       source: node.source ?? null,
       duration: node.duration || fresh.duration,
-      params: { ...fresh.params, ...(node.params || {}) },
+      params,
     };
   }
   return { ...node, position: pos, source: node.source ?? null, params: node.params || {} };

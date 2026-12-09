@@ -70,6 +70,48 @@ function parseProjectNodes(raw: any): { nodes: any[]; edges: any[]; schema?: str
   return { nodes: [], edges: [] };
 }
 
+const IMAGE_RATIO_SIZE: Record<string, [number, number]> = {
+  '1:1': [1024, 1024], '16:9': [1344, 768], '9:16': [768, 1344],
+  '3:4': [864, 1152], '4:3': [1152, 864], '2:3': [800, 1200],
+};
+
+function taskResultUrl(outputData: any): string | null {
+  let out = outputData;
+  if (typeof out === 'string') {
+    try { out = JSON.parse(out || 'null'); } catch { return null; }
+  }
+  if (Array.isArray(out)) return out.find((x) => x?.url)?.url || null;
+  if (out && typeof out === 'object') return out.url || null;
+  return null;
+}
+
+const apiError = (err: any, fallback = '生成失败') =>
+  err?.response?.data?.message || err?.message || fallback;
+
+/** 轮询单个生成任务，最多 10 分钟；完成返回任务，失败/超时抛错 */
+async function waitForGenerationTask(taskId: number): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let ticks = 0;
+    const timer = setInterval(async () => {
+      ticks += 1;
+      try {
+        const { data } = await api.get(`/api/generate/tasks/${taskId}`);
+        if (data?.status === 'completed') { clearInterval(timer); resolve(data); }
+        else if (data?.status === 'failed') {
+          clearInterval(timer);
+          reject(new Error(data.error_msg || '生成失败，积分已按规则退还'));
+        } else if (ticks >= 300) {
+          clearInterval(timer);
+          reject(new Error('生成超时，请到「生成历史」查看结果'));
+        }
+      } catch (err) {
+        clearInterval(timer);
+        reject(err);
+      }
+    }, 2000);
+  });
+}
+
 export default function StudioEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -87,6 +129,8 @@ export default function StudioEditor() {
   const [saving, setSaving] = useState(false);
   const [render, setRender] = useState<RenderStatus | null>(null);
   const [credits, setCredits] = useState<number | null>(null);
+  const [creditRules, setCreditRules] = useState<any>(null);
+  const [busyNodeIds, setBusyNodeIds] = useState<string[]>([]);
   const [activePanel, setActivePanel] = useState<PanelKey>(null);
   const [chip, setChip] = useState<ChipKey>(null);
   const [showEdges, setShowEdges] = useState(true);
@@ -132,11 +176,35 @@ export default function StudioEditor() {
   }, [id, isNew]);
 
   // ── credits (real) ──
-  useEffect(() => {
+  const fetchCredits = useCallback(() => {
     api.get('/api/user/profile')
       .then((r) => setCredits(Number(r.data?.credits ?? 0)))
       .catch(() => setCredits(null));
   }, []);
+  useEffect(() => {
+    fetchCredits();
+    api.get('/api/generate/credit-rules')
+      .then((r) => setCreditRules(r.data))
+      .catch(() => setCreditRules(null));
+  }, [fetchCredits]);
+
+  /** 真实积分预估：与 backend GenerateService.estimateCreditCost 同口径 */
+  const nodeCost = useCallback((node: WFNode): number => {
+    if (!creditRules) return 0;
+    const p = node.params || {};
+    if (node.type === 'image') {
+      const per = Number(creditRules.image_per_image ?? 5);
+      const tier = Number(creditRules.image_size_multipliers?.['1K'] ?? 1);
+      return per * tier * Math.max(1, Number(p.count) || 1);
+    }
+    if (node.type === 'video') {
+      const res = String(p.resolution || '720P').toLowerCase();
+      const key = `video_${res}_per_5s`;
+      const base = Number(creditRules[key] ?? 20);
+      return base * Math.max(1, Math.ceil((Number(p.seconds) || 5) / 5));
+    }
+    return 0;
+  }, [creditRules]);
 
   // ── render progress poll ──
   useEffect(() => {
@@ -226,9 +294,147 @@ export default function StudioEditor() {
     }
   }, [updateNode]);
 
-  const handleGenerate = useCallback((node: WFNode) => {
-    message.info(`${NODE_META[node.type]?.label || '该'}节点的生成接口将在下一阶段接入`);
-  }, []);
+  const handleGenerate = useCallback(async (node: WFNode) => {
+    if (busyNodeIds.includes(node.id)) return;
+    const p = node.params || {};
+    const setBusy = (v: boolean) => setBusyNodeIds((ids) =>
+      v ? [...ids, node.id] : ids.filter((id) => id !== node.id),
+    );
+    const currentParams = () => workflowRef.current.nodes.find((n) => n.id === node.id)?.params || p;
+
+    const confirmCost = (cost: number) => new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: '确认生成',
+        content: (
+          <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+            本次预计消耗 <b style={{ color: '#a855f7' }}>{cost}</b> 积分，当前可用 <b>{credits ?? '—'}</b> 分。<br />
+            确认后立即提交生成任务；失败会按规则退还积分。
+          </div>
+        ),
+        okText: '确认生成', cancelText: '取消',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
+    const submitTask = async (endpoint: string, payload: any, cost: number) => {
+      if (!(await confirmCost(cost))) return;
+      setBusy(true);
+      try {
+        const { data } = await api.post(endpoint, payload);
+        if (!data?.taskId) throw new Error('生成任务提交失败');
+        message.success('生成任务已提交，正在生成…');
+        const task = await waitForGenerationTask(data.taskId);
+        const url = taskResultUrl(task.output_data);
+        if (!url) throw new Error('生成完成但未找到结果地址');
+        updateNode(node.id, {
+          source: { kind: 'generated', ref_id: data.taskId, url },
+          params: { ...currentParams(), task_id: data.taskId },
+        });
+        message.success('已生成并回填到节点');
+        fetchCredits();
+      } catch (err: any) {
+        message.error(apiError(err));
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    try {
+      if (node.type === 'text') {
+        const prompt = String(p.text || '').trim();
+        if (!prompt) { message.warning('请先输入要生成的内容'); return; }
+        setBusy(true);
+        try {
+          const { data } = await api.post('/api/canvas/nodes/text', { prompt, maxChars: 10000 });
+          updateNode(node.id, { params: { ...currentParams(), text: String(data.text || '') } });
+          message.success('文本已生成');
+        } finally { setBusy(false); }
+        return;
+      }
+
+      if (node.type === 'agent') {
+        const prompt = String(p.prompt || '').trim();
+        if (!prompt) { message.warning('请先描述你想让 Agent 搭建的内容'); return; }
+        setBusy(true);
+        try {
+          const { data } = await api.post('/api/canvas/agent/plan', { prompt });
+          const planNodes: any[] = Array.isArray(data?.nodes) ? data.nodes : [];
+          if (planNodes.length === 0) throw new Error('方案里没有可搭建的节点');
+          Modal.confirm({
+            title: 'Agent 搭建方案',
+            width: 560,
+            content: (
+              <div style={{ fontSize: 13, lineHeight: 1.9 }}>
+                <div>{data.summary || `已规划 ${planNodes.length} 个节点`}</div>
+                <ul style={{ margin: '8px 0', paddingLeft: 20 }}>
+                  {planNodes.map((n: any, i: number) => (
+                    <li key={i}>{NODE_META[n.type as keyof typeof NODE_META]?.label || n.type}：{String(n.prompt || n.params?.text || '').slice(0, 60)}</li>
+                  ))}
+                </ul>
+                <div style={{ color: '#7d8695', fontSize: 12 }}>确认后只搭建节点骨架；素材生成需再点生成并确认积分。</div>
+              </div>
+            ),
+            okText: '确认搭建', cancelText: '再想想',
+            onOk: () => {
+              takeSnapshot();
+              const created = planNodes.map((n: any, i: number) => {
+                const base = makeStudioNode(n.type, n.position, i + Math.floor(Date.now() % 100000));
+                return { ...base, params: { ...base.params, ...(n.params || {}) } };
+              });
+              setWorkflow((wf) => ({ ...wf, nodes: [...wf.nodes, ...created] }));
+              setSelectedIds(created.map((n) => n.id));
+              message.success(`已搭建 ${created.length} 个节点`);
+            },
+          });
+        } finally { setBusy(false); }
+        return;
+      }
+
+      if (node.type === 'image') {
+        const prompt = String(p.prompt || '').trim();
+        if (!prompt) { message.warning('请先描述你想生成的画面'); return; }
+        const mode = p.mode || 'text2image';
+        const [width, height] = IMAGE_RATIO_SIZE[String(p.ratio || '1:1')] || IMAGE_RATIO_SIZE['1:1'];
+        if (mode === 'text2image') {
+          await submitTask('/api/generate/text-to-image', {
+            prompt, num_images: Number(p.count) || 1, image_size: '1K',
+            width, height, model: p.model,
+          }, nodeCost(node));
+        } else {
+          if (!node.source?.url) { message.warning('图生图 / 参考图请先上传或生成一张图片'); return; }
+          await submitTask('/api/generate/image-to-image', {
+            images: [node.source.url], prompt, ratio: p.ratio || '1:1', model: p.model,
+          }, nodeCost(node));
+        }
+        return;
+      }
+
+      if (node.type === 'video') {
+        const prompt = String(p.prompt || '').trim();
+        if (!prompt) { message.warning('请先描述你想生成的画面'); return; }
+        const mode = p.mode || 'image2video';
+        const imageUrl = node.source?.url || '';
+        if (mode === 'image2video' && !imageUrl) {
+          message.warning('图生视频请先上传或生成一张图片'); return;
+        }
+        const payload: any = {
+          prompt,
+          ratio: p.ratio || '16:9',
+          resolution: String(p.resolution || '720P').toLowerCase(),
+          duration: Number(p.seconds) || 5,
+        };
+        const endpoint = mode === 'image2video' ? '/api/generate/image-to-video' : '/api/generate/text-to-video';
+        if (mode === 'image2video') payload.image_url = imageUrl;
+        await submitTask(endpoint, payload, nodeCost(node));
+        return;
+      }
+
+      message.warning('该节点当前不支持生成');
+    } catch (err: any) {
+      message.error(apiError(err));
+    }
+  }, [busyNodeIds, credits, fetchCredits, nodeCost, takeSnapshot, updateNode]);
 
   const persist = useCallback(async (): Promise<number | null> => {
     const payload = {
@@ -471,6 +677,8 @@ export default function StudioEditor() {
           onAddNode={addNode}
           onUpload={handleUpload}
           onGenerate={handleGenerate}
+          busyNodeIds={busyNodeIds}
+          nodeCost={nodeCost}
           onSnapshot={takeSnapshot}
           onUndo={undo}
           onRedo={redo}
@@ -530,7 +738,9 @@ export default function StudioEditor() {
                   <div><small>当前积分</small><b>{credits ?? '—'}</b></div>
                   <Button type="primary" size="small" onClick={() => navigate('/order')}>购买积分</Button>
                 </div>
-                <div className="studio-credits-note">图片生成 40 分 / 张，视频生成 175 分 / 条（以实际接口为准）</div>
+                <div className="studio-credits-note">
+                  图片 {creditRules?.image_per_image ?? 5} 分 / 张（1K）；视频 {creditRules?.video_720p_per_5s ?? 20} 分 / 5 秒（720P），按档位实时计算。
+                </div>
               </>
             )}
             {chip === 'member' && (

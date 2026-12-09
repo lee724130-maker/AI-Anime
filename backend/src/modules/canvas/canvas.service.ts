@@ -4,6 +4,7 @@ import { Repository, Like, IsNull } from 'typeorm';
 import { CanvasProject } from './canvas-project.entity';
 import { CanvasTemplate } from './canvas-template.entity';
 import { FFmpegUtil, runFfmpegQueued } from '../../utils/ffmpeg.util';
+import { AIServiceUtil } from '../../utils/ai-service.util';
 import { assertDiskSpace } from '../../common/utils/disk-check.util';
 import { assertTemplateWritable, assertCanSetSystemFlag } from '../../common/utils/template-permission.util';
 import { downloadToFile } from '../../common/utils/safe-download.util';
@@ -49,9 +50,83 @@ export class CanvasService {
     @InjectRepository(CanvasTemplate)
     private readonly templateRepo: Repository<CanvasTemplate>,
     private readonly ffmpeg: FFmpegUtil,
+    private readonly ai: AIServiceUtil,
   ) {
     this.outputDir = path.resolve(process.cwd(), 'output');
     if (!fs.existsSync(this.outputDir)) fs.mkdirSync(this.outputDir, { recursive: true });
+  }
+
+  // ═══════════ Studio 节点：文本生成 / Agent 编排 ═══════════
+
+  /** 文本节点：直接复用 LLM 写文本，不做积分扣费（当前无文本计费规则） */
+  async generateNodeText(_userId: number, dto: { prompt: string; model?: string; maxChars?: number }) {
+    const prompt = String(dto?.prompt || '').trim();
+    if (!prompt) throw new BadRequestException('请先输入要生成的内容');
+    const maxChars = Math.min(10000, Math.max(1, Number(dto.maxChars) || 10000));
+    if (prompt.length > maxChars) throw new BadRequestException(`输入不能超过 ${maxChars} 字`);
+
+    const raw = await this.ai.chatCompletion([
+      { role: 'system', content: '你是中文短剧文案助手。直接输出正文，不要解释、不要加引号、不要 Markdown 代码块。' },
+      { role: 'user', content: prompt.slice(0, maxChars) },
+    ], { temperature: 0.8, maxTokens: 2048 });
+    const text = String(raw || '')
+      .replace(/^```(?:text|markdown)?\s*/i, '')
+      .replace(/```\s*$/, '')
+      .trim();
+    if (!text) throw new BadRequestException('模型未返回有效文本，请重试');
+    return { text: text.slice(0, maxChars) };
+  }
+
+  /** Agent 节点：LLM 只输出节点编排方案，不直接生成素材；落节点由前端二次确认执行 */
+  async planAgentNodes(_userId: number, dto: { prompt: string; context?: any[] }) {
+    const prompt = String(dto?.prompt || '').trim();
+    if (!prompt) throw new BadRequestException('请描述你想让 Agent 搭建的内容');
+    if (prompt.length > 4000) throw new BadRequestException('需求描述不能超过 4000 字');
+
+    const raw = await this.ai.chatCompletion([
+      {
+        role: 'system',
+        content: [
+          '你是画布编排助手。只输出 JSON，不要解释，不要 Markdown 代码块。',
+          'JSON 格式：{"summary":"一句话方案","nodes":[{"type":"text|image|video|audio","prompt":"节点描述","position":{"x":0,"y":0},"params":{}}]}',
+          '规则：最多 8 个节点；只使用 text/image/video/audio 四类；不要生成图片或视频本身，只规划节点；params 可含 mode/ratio/seconds/resolution/count/text/prompt。',
+        ].join('\n'),
+      },
+      { role: 'user', content: prompt },
+    ], { temperature: 0.4, maxTokens: 4096 });
+
+    const cleaned = String(raw || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) throw new BadRequestException('模型未返回有效方案，请重试');
+    let parsed: any;
+    try { parsed = JSON.parse(match[0]); } catch { throw new BadRequestException('模型方案解析失败，请重试'); }
+
+    const allowed = ['text', 'image', 'video', 'audio'];
+    const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+    if (rawNodes.length === 0) throw new BadRequestException('方案里没有可搭建的节点');
+    if (rawNodes.length > 8) throw new BadRequestException('方案节点过多，请精简需求后重试');
+
+    const nodes = rawNodes.slice(0, 8).map((n: any, i: number) => {
+      const type = allowed.includes(n?.type) ? n.type : 'text';
+      const params: Record<string, any> = {};
+      const src = n?.params && typeof n.params === 'object' ? n.params : {};
+      for (const key of ['mode', 'ratio', 'seconds', 'resolution', 'count', 'text', 'prompt', 'file_name']) {
+        if (src[key] !== undefined) params[key] = src[key];
+      }
+      if (!params.prompt && !params.text && n?.prompt) params.prompt = String(n.prompt).slice(0, 4000);
+      const x = Number(n?.position?.x);
+      const y = Number(n?.position?.y);
+      return {
+        type,
+        prompt: String(n?.prompt || params.text || '').slice(0, 4000),
+        position: {
+          x: Number.isFinite(x) ? Math.max(0, x) : 160 + (i % 3) * 420,
+          y: Number.isFinite(y) ? Math.max(0, y) : 90 + Math.floor(i / 3) * 400,
+        },
+        params,
+      };
+    });
+    return { summary: String(parsed?.summary || `已规划 ${nodes.length} 个节点`).slice(0, 200), nodes };
   }
 
   // ═══════════ Projects ═══════════

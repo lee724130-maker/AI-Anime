@@ -6,13 +6,18 @@ import {
 } from '@ant-design/icons';
 import type { WFNode } from './WorkflowTypes';
 import { NODE_META } from './WorkflowTypes';
-import { studioNodeTitle, type StudioNodeType } from './StudioTypes';
+import {
+  STUDIO_IMAGE_MODELS, STUDIO_TEXT_MODELS, STUDIO_VIDEO_MODELS,
+  studioNodeTitle, type StudioNodeType,
+} from './StudioTypes';
 
 interface Props {
   node: WFNode;
   index: number;
   selected: boolean;
   inMarquee: boolean;
+  busy: boolean;
+  cost: number;
   onChange: (id: string, patch: Partial<WFNode>) => void;
   onRemove: (id: string) => void;
   onUpload: (nodeId: string, type: StudioNodeType, file: File) => void;
@@ -22,13 +27,13 @@ interface Props {
 }
 
 const MODELS = {
-  text: ['DeepSeek V3.2', 'DeepSeek V3', 'Qwen Plus'],
-  image: ['Qwen Image 3.0 Pro', 'Qwen Image 3.0', 'Seedream 4.0'],
-  video: ['PixVerse V6 Max', 'PixVerse V5', 'Kling 2.1'],
+  text: STUDIO_TEXT_MODELS,
+  image: STUDIO_IMAGE_MODELS,
+  video: STUDIO_VIDEO_MODELS,
 };
 
 export default function StudioNode({
-  node, index, selected, inMarquee,
+  node, index, selected, inMarquee, busy, cost,
   onChange, onRemove, onUpload, onGenerate, onSelect, onSnapshot,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -120,15 +125,15 @@ export default function StudioNode({
           />
           <div className="studio-node__counter">{(p.text || '').length}/10000</div>
           <div className="studio-node__foot">
-            <button data-no-drag className="studio-node__action" onPointerDown={stop} onClick={() => onGenerate(node)}>
-              <FontSizeOutlined /> 文本生成 <DownOutlined />
+            <button data-no-drag className="studio-node__action" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}>
+              <FontSizeOutlined /> {busy ? '生成中…' : '文本生成'} <DownOutlined />
             </button>
             <select data-no-drag className="studio-node__select" value={p.model || MODELS.text[0]}
               onFocus={focusEdit} onPointerDown={stop}
               onChange={(e) => patchParams({ model: e.target.value })}>
               {MODELS.text.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            <button data-no-drag className="studio-node__send" title="生成文本" onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
+            <button data-no-drag className="studio-node__send" title="生成文本" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
           </div>
         </>
       );
@@ -152,8 +157,8 @@ export default function StudioNode({
             onChange={(e) => patchParams({ prompt: e.target.value })}
           />
           <div className="studio-node__foot studio-node__foot--dense">
-            <button data-no-drag className="studio-node__action" onPointerDown={stop} onClick={() => onGenerate(node)}>
-              <PictureOutlined /> 图片生成 <DownOutlined />
+            <button data-no-drag className="studio-node__action" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}>
+              <PictureOutlined /> {busy ? '生成中…' : '图片生成'} <DownOutlined />
             </button>
             <select data-no-drag className="studio-node__select" value={p.model || MODELS.image[0]}
               onFocus={focusEdit} onPointerDown={stop} onChange={(e) => patchParams({ model: e.target.value })}>
@@ -167,8 +172,8 @@ export default function StudioNode({
               onFocus={focusEdit} onPointerDown={stop} onChange={(e) => patchParams({ count: Number(e.target.value) })}>
               {[1, 2, 4].map((c) => <option key={c} value={c}>x{c}</option>)}
             </select>
-            <span className="studio-node__credits"><ThunderboltOutlined /> {p.credits ?? 40}</span>
-            <button data-no-drag className="studio-node__send" title="生成图片" onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
+            <span className="studio-node__credits"><ThunderboltOutlined /> {cost}</span>
+            <button data-no-drag className="studio-node__send" title="生成图片" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
           </div>
         </>
       );
@@ -197,8 +202,8 @@ export default function StudioNode({
           />
           <div className="studio-node__counter">{(p.prompt || '').length}/5000</div>
           <div className="studio-node__foot studio-node__foot--dense">
-            <button data-no-drag className="studio-node__action" onPointerDown={stop} onClick={() => onGenerate(node)}>
-              <VideoCameraOutlined /> 视频生成 <DownOutlined />
+            <button data-no-drag className="studio-node__action" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}>
+              <VideoCameraOutlined /> {busy ? '生成中…' : '视频生成'} <DownOutlined />
             </button>
             <select data-no-drag className="studio-node__select" value={p.model || MODELS.video[0]}
               onFocus={focusEdit} onPointerDown={stop} onChange={(e) => patchParams({ model: e.target.value })}>
@@ -216,8 +221,8 @@ export default function StudioNode({
               onFocus={focusEdit} onPointerDown={stop} onChange={(e) => patchParams({ resolution: e.target.value })}>
               {['720P', '1080P'].map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
-            <span className="studio-node__credits"><ThunderboltOutlined /> {p.credits ?? 175}</span>
-            <button data-no-drag className="studio-node__send" title="生成视频" onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
+            <span className="studio-node__credits"><ThunderboltOutlined /> {cost}</span>
+            <button data-no-drag className="studio-node__send" title="生成视频" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
           </div>
         </>
       );
@@ -269,7 +274,7 @@ export default function StudioNode({
             onFocus={focusEdit} onPointerDown={stop} onChange={(e) => patchParams({ askMode: e.target.value })}>
             {['询问', '直接执行'].map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
-          <button data-no-drag className="studio-node__send" title="发送给 Agent" onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
+          <button data-no-drag className="studio-node__send" title="发送给 Agent" disabled={busy} onPointerDown={stop} onClick={() => onGenerate(node)}><ArrowUpOutlined /></button>
         </div>
       </>
     );
@@ -286,7 +291,7 @@ export default function StudioNode({
       <div className="studio-node__header" style={{ background: meta.color }}>
         <span className="studio-node__header-icon">{renderHeaderIcon(type)}</span>
         <span className="studio-node__header-title">{studioNodeTitle(node, index)}</span>
-        <button data-no-drag className="studio-node__header-btn" title="重命名" onPointerDown={stop} onClick={() => onGenerate(node)}><EditOutlined /></button>
+        <button data-no-drag className="studio-node__header-btn" title="编辑节点" onPointerDown={stop} onClick={focusEdit}><EditOutlined /></button>
         <button data-no-drag className="studio-node__header-btn" title="删除节点" onPointerDown={stop} onClick={(e) => { e.stopPropagation(); onRemove(node.id); }}><DeleteOutlined /></button>
       </div>
 

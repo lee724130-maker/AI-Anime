@@ -15,6 +15,18 @@ import {
 export class CanvasController {
   constructor(private readonly service: CanvasService) {}
 
+  // ───── Studio 节点：文本生成 / Agent 编排 ─────
+
+  @Post('nodes/text')
+  generateNodeText(@Req() req, @Body() dto: { prompt: string; model?: string; maxChars?: number }) {
+    return this.service.generateNodeText(req.user.id, dto);
+  }
+
+  @Post('agent/plan')
+  planAgentNodes(@Req() req, @Body() dto: { prompt: string; context?: any[] }) {
+    return this.service.planAgentNodes(req.user.id, dto);
+  }
+
   // ───── Projects ─────
 
   @Get('projects')

@@ -976,6 +976,13 @@ export class GenerateService implements OnModuleDestroy {
     return { items, total, page, limit };
   }
 
+  /** Studio 画布轮询单个生成任务：只返回本人任务，字段与列表接口一致 */
+  async getTask(userId: number, taskId: number) {
+    const task = await this.taskRepo.findOne({ where: { id: taskId, user_id: userId } });
+    if (!task) throw new BadRequestException('任务不存在');
+    return task;
+  }
+
   async retryTask(userId: number, taskId: number) {
     const task = await this.taskRepo.findOne({ where: { id: taskId, user_id: userId } });
     if (!task) throw new BadRequestException('任务不存在');
