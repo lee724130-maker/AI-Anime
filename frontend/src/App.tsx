@@ -39,6 +39,7 @@ const ViralTemplateList = lazy(() => import('./pages/Viral/TemplateList'));
 const CanvasIndex = lazy(() => import('./pages/Canvas'));
 const StudioEditor = lazy(() => import('./pages/Canvas/StudioEditor'));
 const CanvasEditor = lazy(() => import('./pages/Canvas/Editor'));
+const CutPlaceholder = lazy(() => import('./pages/Canvas/CutPlaceholder'));
 const GeneratePage = lazy(() => import('./pages/Generate'));
 const GenerateHistoryPage = lazy(() => import('./pages/Generate/History'));
 const DramaListPage = lazy(() => import('./pages/Drama'));
@@ -160,6 +161,7 @@ export default function App() {
               {/* 画布编辑器：网页全屏工作台（无侧边栏，独占整屏）。12-09 起默认新版 Studio，旧版保留入口。 */}
               <Route path="/canvas/editor/:id" element={<ProtectedRoute><StudioEditor /></ProtectedRoute>} />
               <Route path="/canvas/legacy/:id" element={<ProtectedRoute><CanvasEditor /></ProtectedRoute>} />
+              <Route path="/canvas/cut" element={<ProtectedRoute><Shelled><UserLayout><CutPlaceholder /></UserLayout></Shelled></ProtectedRoute>} />
               {/* 剪辑（生产：admin-only，列表页带侧边栏，编辑页全屏） */}
               <Route path="/editor" element={<ShelledAdmin><UserLayout><EditorListPage /></UserLayout></ShelledAdmin>} />
               <Route path="/editor/:id" element={<AdminGuard><EditorPage /></AdminGuard>} />
