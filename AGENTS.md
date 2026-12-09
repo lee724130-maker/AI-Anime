@@ -17,11 +17,15 @@
 - 阶段 1 探针回归 **16/16 PASS**，阶段 2 探针回归 **9/9 PASS**；截图 `Temp/qwenwork/studio1209/studio-stage3.png`。
 - 测试服务已停止（5173）。
 
-### 下一阶段（Agnes + 参考图一致性效果，用户已要求「画布做完先看看效果」）
-1. 用现有 `agnes-image-2.5-flash` + `/api/generate/image-to-image` 链路做角色一致性小样：同一参考图 + 不同提示词生成 2~3 张，直观看效果。
-2. 若效果可用，再决定是接进画布图片节点「参考图」模式，还是单独做角色一致性入口；不新增 provider、不动支付/积分规则。
-3. 真 LoRA 仍不做（Agnes 公开能力不支持训练/指定 LoRA；百炼属新 provider 新计费，需用户重新授权）。
-4. 全链路验收后再谈生产部署；部署前必须建回滚点并征得用户同意。
+### 阶段 3 收尾后追加：Agnes + 参考图一致性小样已出（16:22，本地演示，未改代码）
+- 脚本 `Temp/qwenwork/studio1209/consistency-demo.cjs`：从本地 `system_configs.agnes_api_key` 读 key，参考图转 data URI 送 `extra_body.image`，模型 `agnes-image-2.5-flash`，生成 3 张小样。
+- 产物：`Temp/qwenwork/studio1209/consistency/index.html`（对照页）+ `reference.jpg` + `variant-cyberpunk.png` / `variant-courtyard.png` / `variant-anime-action.png`。
+- 结论：换场景 / 换景别一致性稳定；换画风 + 复杂动作时身份仍可辨但画风控制有限。可作为路线 C 基础，**不是 LoRA**。
+
+### 下一阶段（等用户看完效果决定）
+1. 若认可路线 C：把「参考图一致性」接进画布图片节点「参考图」模式（现有 `/api/generate/image-to-image` 已支持多参考图），或单独做角色一致性入口；不新增 provider、不动支付/积分规则。
+2. 真 LoRA 仍不做（Agnes 公开能力不支持训练/指定 LoRA；百炼属新 provider 新计费，需用户重新授权）。
+3. 生产部署前必须建回滚点并征得用户同意；GitHub 远程同步也需用户另行授权。
 
 ## 2026-12-09 15:50 画布阶段 2「生成接口 + Agent 编排」完成（本地已提交，未部署）
 > 用户批准「继续阶段2」后开工。仍只做本地改动与验证；**生产部署、GitHub 同步均未执行**。
