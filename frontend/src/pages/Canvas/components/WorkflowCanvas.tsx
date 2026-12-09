@@ -17,7 +17,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { Typography } from 'antd';
 import {
   VideoCameraOutlined, PictureOutlined, FontSizeOutlined, AudioOutlined,
-  ThunderboltOutlined, ExportOutlined, DeleteOutlined,
+  ThunderboltOutlined, ExportOutlined, DeleteOutlined, RobotOutlined,
 } from '@ant-design/icons';
 import {
   NODE_WIDTH, NODE_HEADER_H, NODE_BODY_H, NODE_META,
@@ -48,6 +48,7 @@ const NODE_ICONS: Record<WFNodeType, any> = {
   image: <PictureOutlined />,
   text: <FontSizeOutlined />,
   audio: <AudioOutlined />,
+  agent: <RobotOutlined />,
   effect: <ThunderboltOutlined />,
   output: <ExportOutlined />,
 };

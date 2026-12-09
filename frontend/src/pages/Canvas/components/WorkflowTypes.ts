@@ -1,4 +1,4 @@
-export type WFNodeType = 'video' | 'image' | 'text' | 'audio' | 'effect' | 'output';
+export type WFNodeType = 'video' | 'image' | 'text' | 'audio' | 'agent' | 'effect' | 'output';
 
 export interface WFNode {
   id: string;
@@ -18,6 +18,8 @@ export interface WFEdge {
 export interface Workflow {
   nodes: WFNode[];
   edges: WFEdge[];
+  /** Studio 画布标记；老项目没有此字段，渲染引擎忽略 */
+  schema?: string;
 }
 
 export const NODE_WIDTH = 208;
@@ -29,6 +31,7 @@ export const NODE_META: Record<WFNodeType, { label: string; color: string; desc:
   image: { label: '图片', color: '#22c55e', desc: '图片素材' },
   text: { label: '文字', color: '#8b5cf6', desc: '文字叠加层' },
   audio: { label: '音频', color: '#f59e0b', desc: '音频轨道' },
+  agent: { label: 'Agent', color: '#a855f7', desc: '对话编排节点' },
   effect: { label: '效果', color: '#06b6d4', desc: '转场 / 滤镜' },
   output: { label: '输出', color: '#ef4444', desc: '成片输出' },
 };

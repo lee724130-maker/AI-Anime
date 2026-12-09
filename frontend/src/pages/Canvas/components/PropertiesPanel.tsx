@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Input, InputNumber, Select, Slider, Empty, Divider, Typography } from 'antd';
 import {
   DeleteOutlined, VideoCameraOutlined, PictureOutlined, FontSizeOutlined,
-  AudioOutlined, ThunderboltOutlined, ExportOutlined,
+  AudioOutlined, ThunderboltOutlined, ExportOutlined, RobotOutlined,
 } from '@ant-design/icons';
 import {
   NODE_META, TRANSITION_OPTIONS, FILTER_OPTIONS, ANIMATION_OPTIONS,
@@ -18,6 +18,7 @@ export const NODE_TYPE_ICON: Record<WFNodeType, any> = {
   image: <PictureOutlined />,
   text: <FontSizeOutlined />,
   audio: <AudioOutlined />,
+  agent: <RobotOutlined />,
   effect: <ThunderboltOutlined />,
   output: <ExportOutlined />,
 };
