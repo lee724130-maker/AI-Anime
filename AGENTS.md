@@ -22,6 +22,21 @@
 - 产物：`Temp/qwenwork/studio1209/consistency/index.html`（对照页）+ `reference.jpg` + `variant-cyberpunk.png` / `variant-courtyard.png` / `variant-anime-action.png`。
 - 结论：换场景 / 换景别一致性稳定；换画风 + 复杂动作时身份仍可辨但画风控制有限。可作为路线 C 基础，**不是 LoRA**。
 
+## 2026-12-09 17:25 一致性模式新增质感背景模板 + 结构化提示词构造器（本地实验）
+> 用户看完「参考图越多越好吗 / 能否锁风格 / 想要质感+背景怎么开发」的评估后，同意按②轻开发方案开工。仍只改本地一致性模式，不动后端接口、生产构建继续隐藏。
+
+### 已落地（本地 commit `1331811`，2 文件 +127）
+- **质感 + 背景模板**：`QUALITY_PRESETS` 4 项（电影海报/产品写真/古风场景/赛博霓虹），一键填完整成片级提示词（含镜头/布光/质感/背景/分辨率词）。
+- **结构化提示词构造器**：把提示词拆 5 维度（身份锁定/场景/光线/质感/背景，`STRUCT_FIELDS`），每维度给 4 个常用选项，可折叠展开；点「生成结构化提示词」自动拼成模型易读长句写入 prompt，用户可再微调。默认身份锁定项预选「严格锁定」。
+- 两者都在 `reference-consistency` 表单内，沿用 `REF_CONSISTENCY_LOCAL_ONLY` 隔离开关。
+
+### 验证（全绿）
+- 前端 `tsc -b --noEmit`、`npm run build` 通过；后端 `jest --runInBand` **79/79 PASS**。
+- dev 探针 `Temp/qwenwork/studio1209/probe-gen-struct.cjs`：**7/7 PASS，0 pageerror**（4 质感模板、一键填充、5 维度展开、拼接正确、提交进 i2i 接口）。
+- 生产 preview 实测 **3/3 PASS**：仅 4 张卡片，无 `data-struct-toggle` / `data-quality-preset` → 新功能不上生产。
+- **真实出图验证**：用「电影海报」模板 + 2K/16:9 + 角色参考图提交任务 114 → completed、扣 10 分，产出 `/static/i2i_114_*.png`，黄昏城市天际线背景 + 伦勃朗布光 + 胶片质感明显生效（参考图是群像，出图为双战术角色）。
+- 截图 `Temp/qwenwork/studio1209/gen-struct.png`。本地提交 `1331811`。未部署、未推 GitHub。
+
 ## 2026-12-09 17:10 修复本地图生图/参考图一致性 ffmpeg ENOENT（本地已提交）
 > 用户在 generate 参考图一致性模式放 3 张图后报错：`spawn D:\AI-Anime\backend\tools\ffmpeg\ffmpeg.exe ENOENT`（积分已正常退还）。这是本地 Windows 环境问题，非模式代码问题，但会阻塞测试。
 
