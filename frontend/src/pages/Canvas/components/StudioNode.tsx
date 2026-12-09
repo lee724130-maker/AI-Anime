@@ -176,11 +176,13 @@ export default function StudioNode({
     if (type === 'video') {
       return (
         <>
-          <div className="studio-node__tabs">
+          <div className="studio-node__chips">
             {[['image2video', '图生视频'], ['text2video', '文生视频']].map(([v, label]) => (
               <button key={v} data-no-drag
-                className={`studio-node__tab ${p.mode === v ? 'is-active' : ''}`}
-                onPointerDown={stop} onClick={() => { focusEdit(); patchParams({ mode: v }); }}>{label}</button>
+                className={`studio-node__chip ${p.mode === v ? 'is-active' : ''}`}
+                onPointerDown={stop} onClick={() => { focusEdit(); patchParams({ mode: v }); }}>
+                <VideoCameraOutlined /> {label}
+              </button>
             ))}
           </div>
           <div className="studio-node__chips studio-node__chips--top">
