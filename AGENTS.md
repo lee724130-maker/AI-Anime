@@ -22,10 +22,25 @@
 - 产物：`Temp/qwenwork/studio1209/consistency/index.html`（对照页）+ `reference.jpg` + `variant-cyberpunk.png` / `variant-courtyard.png` / `variant-anime-action.png`。
 - 结论：换场景 / 换景别一致性稳定；换画风 + 复杂动作时身份仍可辨但画风控制有限。可作为路线 C 基础，**不是 LoRA**。
 
+## 2026-12-09 16:47 generate 页新增「参考图一致性」模式（本地实验，生产自动隐藏）
+> 用户明确：先不接进画布；在 generate 页新建一个与文生图/文生视频/图生视频/图生图**同级的第五种模式**，命名「参考图一致性（目前测试中，后续开发 LoRA）」，**只在本地测试、不上线生产**。已起 5173（frontend）+ 5174（admin）供用户测试。
+
+### 已落地（本地 commit `0e9c271`，2 文件 +224/-4）
+- **第五张同级卡片** `reference-consistency`：与四模式并排、样式一致，`auto-fit` 网格自适应 4/5 张；表单独立状态（不与 i2i/i2v 串图）。
+- **底层复用现有接口**：提交走 `/api/generate/image-to-image`（多参考图经 `extra_body.image` 送 Agnes），带 `source:'ref-consistency'` 标记；不新增后端接口、不接新 provider、不动计费规则（预计扣费读 credit-rules）。
+- **表单能力**：角色参考图（大资产库/本地上传、最多 9 张、第 1 张身份权重最高）、一致性描述、6 个一致性专用提示词预设、AI 反推描述、模型（2.5/2.1 Flash）、强度、比例。UI 明确标注「🧪 测试中 · 后续开发 LoRA · 不接入画布 · 不上线生产」。
+- **生产隔离开关**：`const REF_CONSISTENCY_LOCAL_ONLY = import.meta.env.DEV`（`Generate/index.tsx`）。dev（5173）显示；`npm run build` 生产构建下该卡片、表单、副标题文案均不渲染。
+
+### 验证（全绿）
+- `tsc -b --noEmit` 通过；`npm run build` 通过。
+- dev 探针 `Temp/qwenwork/studio1209/probe-gen-consistency.cjs`：**8/8 PASS，0 pageerror**（五卡片、测试中标注、可选中、表单说明、选图计数、提交复用 i2i 接口带 source 标记）。
+- 生产构建验证：起 `vite preview` 用无头浏览器实测 **4/4 PASS**——仅 4 张原卡片、无一致性卡片、副标题无「测试中」、0 pageerror。截图 `Temp/qwenwork/studio1209/gen-consistency.png`。
+- 本地提交 `0e9c271`；**未部署、未推 GitHub**。5173/5174 保持运行供用户测试。
+
 ### 下一阶段（等用户看完效果决定）
-1. 若认可路线 C：把「参考图一致性」接进画布图片节点「参考图」模式（现有 `/api/generate/image-to-image` 已支持多参考图），或单独做角色一致性入口；不新增 provider、不动支付/积分规则。
-2. 真 LoRA 仍不做（Agnes 公开能力不支持训练/指定 LoRA；百炼属新 provider 新计费，需用户重新授权）。
-3. 生产部署前必须建回滚点并征得用户同意；GitHub 远程同步也需用户另行授权。
+1. 若认可：再把「参考图一致性」接进画布节点，或扩展为独立角色一致性入口；真 LoRA 仍不做（Agnes 不支持训练/指定 LoRA；百炼属新 provider 需重新授权）。
+2. 上线前：需用户明确批准；若决定让本模式进生产，须先把 `REF_CONSISTENCY_LOCAL_ONLY` 改成可配置开关并建回滚点。
+3. 生产部署与 GitHub 远程同步均需用户另行授权。
 
 ## 2026-12-09 15:50 画布阶段 2「生成接口 + Agent 编排」完成（本地已提交，未部署）
 > 用户批准「继续阶段2」后开工。仍只做本地改动与验证；**生产部署、GitHub 同步均未执行**。
