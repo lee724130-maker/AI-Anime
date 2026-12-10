@@ -21,7 +21,13 @@
 - 回归：`probe-gen-roles` 11/11、`probe-gen-smart-roles` 5/5、生产预览 `probe-gen-prod-visible` 5/5，全绿。
 - 用真实 task122 prompt 复刻 sanitize 输出：正确剔除「85mm浅景深，背景自然虚化」、保留「严禁纯色背景」、追加锁定强化，结构与实验 E 组等价。
 - 服务：5173/3000/4173 今日重启在线（新一天进程被清，4173/5174 视需要再起）；后端 3000 曾残留卡死进程已杀后干净重启。
-- **未部署生产、未推 GitHub**（等用户决定）。
+- 部署/GitHub：用户批准两项，**生产已部署 + GitHub 已推送**（见下）。
+
+### 生产部署与 GitHub（2026-12-10 15:27，均完成）
+- 回滚点 `rollback/frontend-dist-20261210-150000-pre-bgbfix.tar.gz`（部署前生产 dist）。本地包 SHA256 `87b19fbc…f40e`，本地/远端一致。
+- 覆盖式发布保留 google 校验文件；入口 `index-DG3Ff5El.js` → `index-Rr53yKDd.js`；生产 bundle `Generate-BUfgmiBA.js` 含新 marker「背景必须完整采用指定为场景/背景」。后端无改动、未重启（restarts 仍 80）。
+- site=200 / api=401；生产 UI 探针 7/7 PASS（5 卡片、正式文案、构造器/生成按钮可见、0 pageerror）；error.log 仍停在 10-31 无新错。临时 token/包/脚本双向清理，回滚点保留。
+- GitHub：本地 2 提交（2613d10 + 0c1a8a1）走代理 push 到 origin/main，`0/0` 同步，HEAD `0c1a8a1`。
 
 ## 2026-12-09 18:58 GitHub 同步完成（用户明确授权）
 - 推送前本地领先 42、远程领先 25（远程 25 条是历史同步脚本重复提交，`a5145f1` 为共同基线）。
