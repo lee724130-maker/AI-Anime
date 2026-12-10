@@ -3,6 +3,7 @@ import { InjectRepository, InjectEntityManager } from '@nestjs/typeorm';
 import { Repository, EntityManager, In } from 'typeorm';
 import { AIServiceUtil, AGNES_IMAGE_MODELS, AGNES_IMAGE_RATIOS } from '../../utils/ai-service.util';
 import { FFmpegUtil, findFfmpeg } from '../../utils/ffmpeg.util';
+import { ensureImageThumb } from '../../utils/image-thumb.util';
 import { ModelConfigService } from '../admin/model-config.service';
 import { CreditsService } from '../credits/credits.service';
 import { downloadToFile, resolveSafeStaticPath, assertSafeRemoteUrl } from '../../common/utils/safe-download.util';
@@ -459,7 +460,9 @@ export class GenerateService implements OnModuleDestroy {
           original_name: path.basename(localUrl),
           mime_type: 'image/png',
         });
-        results.push({ id: file.id, url: localUrl, view: '结果' });
+        // 缩略图失败不影响任务完成：前端拿到 thumb_url 才用，否则仍用原图。
+        const thumbUrl = await ensureImageThumb(localUrl);
+        results.push({ id: file.id, url: localUrl, ...(thumbUrl ? { thumb_url: thumbUrl } : {}), view: '结果' });
       }
 
       task.status = 'completed';
@@ -630,7 +633,8 @@ export class GenerateService implements OnModuleDestroy {
             original_name: path.basename(localUrl),
             mime_type: 'image/png',
           });
-          results.push({ id: file.id, url: localUrl, view: view.label });
+          const thumbUrl = await ensureImageThumb(localUrl);
+          results.push({ id: file.id, url: localUrl, ...(thumbUrl ? { thumb_url: thumbUrl } : {}), view: view.label });
         }
         await this.updateProgress(task, 20 + Math.round(((vi + 1) / total) * 60));
       }

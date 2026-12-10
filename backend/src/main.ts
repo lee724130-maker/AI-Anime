@@ -41,6 +41,9 @@ async function bootstrap() {
   app.useStaticAssets(outputDir, {
     prefix: '/static/',
     setHeaders: (res: any, filePath: string) => {
+      // 签名 URL 已按 6h 窗口稳定，缓存周期与窗口对齐；缓存命中时不再打到 Node。
+      // 只放磁盘缓存，不引入任何服务端内存缓存。
+      res.setHeader('Cache-Control', 'public, max-age=21600');
       if (filePath.endsWith('.mp4')) {
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Accept-Ranges', 'bytes');

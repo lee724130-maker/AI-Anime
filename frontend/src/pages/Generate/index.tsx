@@ -1595,7 +1595,9 @@ export default function GeneratePage() {
       const d = typeof raw === 'string' ? JSON.parse(raw) : raw;
       const arr = Array.isArray(d) ? d : (d ? [d] : []);
       const hit = arr.find((x: any) => x && (x.url || x.image_url));
-      return hit ? getUrl(String(hit.url ?? hit.image_url)) : '';
+      const full = hit ? String(hit.url ?? hit.image_url) : '';
+      // 列表缩略图优先用后端生成的 360px JPEG，避免为 48px 小图下载 2–4MB 原图。
+      return full ? getUrl(String(hit.thumb_url || full)) : '';
     } catch { return ''; }
   };
 
@@ -1705,7 +1707,7 @@ export default function GeneratePage() {
                 {resultPages.length > 1 && (
                   <div className="gen-thumbs" role="listbox" aria-label="结果缩略图">
                     {resultPages.map((pg, i) => {
-                      const src = pg.item?.url ? getUrl(pg.item.url) : thumbOf(pg.task);
+                      const src = pg.item?.url ? getUrl(pg.item.thumb_url || pg.item.url) : thumbOf(pg.task);
                       return (
                         <button key={pg.key} type="button" className="gen-thumb" role="option" aria-selected={i === currentIdx}
                           data-on={i === currentIdx ? '1' : '0'} onClick={() => setCurrentIdx(i)} title={promptOf(pg.task)}>

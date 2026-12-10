@@ -187,7 +187,8 @@ export default function HistoryTable({ pageSize = 8, showFilters = false, showPa
               const label = item.view || '';
               return (
                 <div key={i} style={{ textAlign: 'center' }}>
-                  <Image src={imgUrl} width={label ? 48 : 60} preview={{ src: imgUrl }} />
+                  {/* 列表只加载 360px 缩略图，点开预览才取原图；旧记录没有 thumb_url 时回退原图。 */}
+                  <Image src={getUrl(item.thumb_url || item.url)} width={label ? 48 : 60} preview={{ src: imgUrl }} />
                   {label && <div style={{ fontSize: 10, color: '#888', marginTop: 1 }}>{label}</div>}
                 </div>
               );

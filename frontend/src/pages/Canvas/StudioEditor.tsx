@@ -86,14 +86,24 @@ const IMAGE_RATIO_SIZE: Record<string, [number, number]> = {
   '3:4': [864, 1152], '4:3': [1152, 864], '2:3': [800, 1200],
 };
 
-function taskResultUrl(outputData: any): string | null {
+function taskResultItem(outputData: any): any | null {
   let out = outputData;
   if (typeof out === 'string') {
     try { out = JSON.parse(out || 'null'); } catch { return null; }
   }
-  if (Array.isArray(out)) return out.find((x) => x?.url)?.url || null;
-  if (out && typeof out === 'object') return out.url || null;
+  if (Array.isArray(out)) return out.find((x) => x?.url) || null;
+  if (out && typeof out === 'object') return (out.url ? out : null);
   return null;
+}
+
+function taskResultUrl(outputData: any): string | null {
+  return taskResultItem(outputData)?.url || null;
+}
+
+/** 历史列表缩略图：优先 360px 缩略图，旧记录回退原图 */
+function taskResultThumbUrl(outputData: any): string | null {
+  const item = taskResultItem(outputData);
+  return item ? (item.thumb_url || item.url) : null;
 }
 
 const apiError = (err: any, fallback = '生成失败') =>
@@ -984,6 +994,7 @@ export default function StudioEditor() {
                   <div className="studio-media-list">
                     {history.map((t: any) => {
                       const url = taskResultUrl(t.output_data);
+                      const thumbUrl = taskResultThumbUrl(t.output_data);
                       const type = taskNodeType(t);
                       const input = parseJsonMaybe(t.input_data) || {};
                       const prompt = String(input.prompt_cn || input.prompt || '');
@@ -991,8 +1002,8 @@ export default function StudioEditor() {
                       return (
                         <div key={t.id} className="studio-media-item" data-studio-history={t.id}>
                           <div className="studio-media-item__thumb">
-                            {(type === 'image' ? url : t.cover_url) ?
-                              <img src={(type === 'image' ? url : t.cover_url) as string} alt="" /> : <PlayCircleOutlined />}
+                            {(type === 'image' ? thumbUrl : t.cover_url) ?
+                              <img src={(type === 'image' ? thumbUrl : t.cover_url) as string} alt="" /> : <PlayCircleOutlined />}
                           </div>
                           <div className="studio-media-item__info">
                             <b>{type === 'image' ? '图片' : '视频'} · {status}</b>

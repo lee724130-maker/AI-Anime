@@ -21,6 +21,16 @@ import { createHmac, timingSafeEqual } from 'crypto';
  */
 export const STATIC_URL_TTL_SEC = 6 * 3600; // 6 小时：够一次创作会话，又能限制链接外泄
 
+/**
+ * 把 exp 收敛到 6 小时时间窗的右边界。
+ * 同一个窗口内同一文件签名完全一致 → 浏览器可复用缓存；
+ * 链接最长有效期仍不超过 TTL（窗口切换即换 URL），不放宽原有安全策略。
+ */
+export function staticExpWindow(nowSec: number = Math.floor(Date.now() / 1000), ttlSec: number = STATIC_URL_TTL_SEC): number {
+  const step = Math.max(1, Math.floor(ttlSec));
+  return Math.floor(nowSec / step) * step + step;
+}
+
 @Injectable()
 export class FileUrlService {
   private readonly logger = new Logger(FileUrlService.name);
@@ -37,7 +47,7 @@ export class FileUrlService {
     const parsed = this.split(url);
     if (!parsed) return url;
     if (parsed.query.has('sig')) return url; // 幂等：不重复签
-    const exp = Math.floor(Date.now() / 1000) + ttlSec;
+    const exp = staticExpWindow(undefined, ttlSec);
     const sig = this.hmac(parsed.key, exp);
     const q = new URLSearchParams(parsed.query);
     q.set('exp', String(exp));
