@@ -1,5 +1,28 @@
 # 修复日志
 
+## 2026-12-10 15:23 修复「图3选场景/背景但生成图未用图3背景」（本地已提交，未部署）
+> 用户 12-09 实测的待修 bug，今天从断点开工定位并修复。根因**不是** `<Picture N>` 语法失效，而是**提示词内部指令冲突**：某张图用途选 `scene` 锁背景时，构造器/AI 反推又同时写出「大头照特写 + 85mm浅景深背景自然虚化」这类要求虚化背景的指令，模型优先执行了虚化 → 背景没锁住。用户选择修复方案：**自动消除冲突**（提交前剔除矛盾描述，用户无需改操作）。
+
+### 排查过程（受控出图实验，全部真实调 Agnes `agnes-image-2.5-flash`）
+- 脚本 `Temp/qwenwork/studio1209/probe-bg-lock.cjs`（组 A/B/C，图3=便利店雪夜纯场景）与 `probe-bg-lock2.cjs`（组 D/E/F，图3=带人物文字海报），图片在 `Temp/qwenwork/studio1209/bg-lock*`。
+- **A** `<Picture N>` 英文前缀+中文反推 → 背景完美复刻；**B** 纯中文无前缀 → 完美复刻；**C** 英文前缀+极简中文 → 完美复刻。⇒ 前缀、反推、纯场景图都能锁背景，`<Picture N>` 没坏。
+- **D** 复现 task122（图3海报 + "大头照特写+85mm浅景深虚化" + "以图3为背景"）→ 背景虚化成暗色，**复现用户 bug**。
+- **E** 同图去掉虚化/大头照矛盾指令 → 图3海报的蓝白网格+文字背景**完整复刻**。
+- **F** 纯场景图 + 仍带虚化指令 → 背景被虚化（只剩颜色方向）。
+- 结论：唯一变量是「虚化/浅景深」类指令，与锁背景直接冲突；`<Picture N>`、多图顺序、反推中文均无关。
+
+### 已落地（本地 commit `2613d10`，仅前端 1 文件 +23/-1）
+- `frontend/src/pages/Generate/index.tsx` 新增 `sanitizePromptForSceneLock(prompt, roles)`：仅当 `roles` 含 `scene` 时生效，按句/短语切分剔除含「虚化|浅景深|柔焦|bokeh|纯色背景」的片段（负向句「严禁纯色背景/不要纯色」保留），再追加「背景必须完整采用指定为场景/背景的参考图…不要虚化/纯色…」锁定强化；不含 scene 时提示词原样不动。
+- 提交 onFinish 里 `buildRefRolePrefix()` 拼好前缀后，先过 sanitize 再送 `/api/generate/image-to-image`。**未改后端、未改计费、未改接口协议**。
+
+### 验证（全绿）
+- 前端 `tsc --noEmit` 通过；`npm run build` 干净构建通过（注意 Vite 清空 dist 会被沙箱 safe-delete 拦截，先 `rm -rf dist` 再 build；入口 `index-Rr53yKDd.js`，google 校验文件保留）。
+- 新探针 `Temp/qwenwork/studio1209/probe-bg-conflict.cjs` **11/11 PASS**：锁场景时剔除浅景深/背景虚化/纯色棚拍、保留「严禁纯色背景」、追加锁定强化、保留 `<Picture N>` 前缀；不锁场景时提示词原样保留（浅景深/虚化都在、不追加强化）。0 pageerror。
+- 回归：`probe-gen-roles` 11/11、`probe-gen-smart-roles` 5/5、生产预览 `probe-gen-prod-visible` 5/5，全绿。
+- 用真实 task122 prompt 复刻 sanitize 输出：正确剔除「85mm浅景深，背景自然虚化」、保留「严禁纯色背景」、追加锁定强化，结构与实验 E 组等价。
+- 服务：5173/3000/4173 今日重启在线（新一天进程被清，4173/5174 视需要再起）；后端 3000 曾残留卡死进程已杀后干净重启。
+- **未部署生产、未推 GitHub**（等用户决定）。
+
 ## 2026-12-09 18:58 GitHub 同步完成（用户明确授权）
 - 推送前本地领先 42、远程领先 25（远程 25 条是历史同步脚本重复提交，`a5145f1` 为共同基线）。
 - 核对文件树：远程相对本地的 29 行新增全是本地已迭代过的旧代码（旧版 smartDescribe 签名、旧 ffmpeg 逻辑、旧四卡布局等），本地为完整超集，无远程独有内容需要保留。
@@ -23,16 +46,8 @@
 - 生产代码确认：后端新提示词 marker 各 1 处，前端新文案在 `Generate-C2qn3ekn.js`；支付宝 SDK 初始化日志正常，error.log 仍停在 10-31 无新错。临时 token / 包 / 脚本已双向清理，回滚点保留。
 - 本轮无 DB 结构变更、未改支付/积分规则、未接新 provider。**GitHub 未推送**（用户未授权）。
 
-## ⚠️ 待修 Bug（2026-12-09 18:50 用户实测，明天处理，今天不动）
-**现象**：参考图一致性模式下，把图 3 的用途选为「场景 / 背景」，AI 反推提示词里确实写了「以参考图图 3 作为背景」，但最终生成出的图片**并没有使用图 3 的背景**，背景与参考图不一致。
-
-**已知上下文**：
-- 用途下拉选 `scene` 后，反推提示词会输出「背景采用图3的赛博朋克雨夜街道…」（18:31 真实验证过）。
-- 提交时前端会把 `Use <Picture N> as ... reference.` 用途前缀拼到 prompt 最前，再走 `/api/generate/image-to-image`，多图经 `prepareReferenceImages()` 转 data URI、由 `extra_body.image` 传给 Agnes。
-- 后端 i2i 的 system prompt 里，若 roles 含 `scene` 已取消强制纯色背景。
-- 怀疑方向（明天排查，不要直接下结论）：① Agnes 图生图对「指定某张参考图作为背景」的遵循度有限，自然语言 `<Picture 3>` 前缀可能不足以锁定背景；② 多图压缩/顺序在 `extra_body.image` 里是否与 `<Picture N>` 序号对齐；③ 反推输出的中文「以图3为背景」与前缀英文描述重复或冲突；④ 参考图数量增加导致背景特征被角色特征稀释。
-
-**相关文件**：`frontend/src/pages/Generate/index.tsx`（`buildRefRolePrefix` / `buildStructuredPrompt` / 提交 onFinish）、`backend/src/modules/generate/generate.service.ts`（`prepareReferenceImages` / `imageToImage`）、`backend/src/utils/ai-service.util.ts`（i2i 反推 prompt）。探针 `Temp/qwenwork/studio1209/probe-gen-roles.cjs`、`probe-gen-smart-roles.cjs`。
+## ✅ 已修复（2026-12-10）图3选「场景/背景」但生成图未用图3背景 —— 见顶部 12-10 条目，根因是提示词内部指令冲突，非 `<Picture N>` 失效。
+> 原「待修 Bug」（12-09 18:50）已于 12-10 通过受控出图实验定位并修复，下方 12-10 条目为完整结论。
 
 ## 2026-12-09 18:31 AI 反推融合结构化构造器选中的生成目标（本地实验，已提交）
 > 用户提议：在构造器选好身份/景别/场景/光线/质感/背景后，点 AI 反推应「参考图 + 构造器选项」一起反推，让目的更准确。评估后采纳：当前反推只回答「图里有什么」，加入构造器目标后变成「按我的目标提取并生成」，可省掉二次拼接。仅影响一致性模式，其他模式不传新参数。
