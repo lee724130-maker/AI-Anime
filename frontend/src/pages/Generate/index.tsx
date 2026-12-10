@@ -62,12 +62,23 @@ const REF_ROLE_OPTIONS = [
   { label: '风格 / 画风', value: 'style' },
   { label: '不指定', value: 'none' },
 ] as const;
+/** P0：上传时算 SHA-256，用于检测「同一张图被上传两次并赋不同用途」。 */
+async function sha256File(file: File): Promise<string> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+
+/** P0 属性级抑制：第一句保持旧探针兼容，第二句明确该图「只能取什么 / 不能取什么」。
+ *  生产 58–60 证明：同一张全身插画同时当「服装」和「姿势」时，模型会整图搬运，
+ *  所以必须在提示词里逐属性封锁跨特征复制。 */
 const REF_ROLE_EN: Record<string, string> = {
-  face: 'the character face and identity',
-  outfit: 'the outfit and accessories',
-  pose: 'the pose and body gesture',
-  scene: 'the background scene',
-  style: 'the visual style',
+  face: 'the character face and identity reference. Extract ONLY facial identity from it; do NOT copy its background, outfit, pose or art style',
+  outfit: 'the outfit and accessories reference. Extract ONLY garment cut, colors and accessories from it; do NOT copy the person face, pose, background or art style',
+  pose: 'the pose and body gesture reference. Extract ONLY body geometry, stance, limb direction, weight shift and hand positions; do NOT copy the person face, hair, clothing, props, background or art style',
+  scene: 'the background scene reference. Extract ONLY the environment or graphic pattern; if this image contains a person, IGNORE that person completely',
+  style: 'the visual style reference. Extract ONLY rendering style and texture; do NOT copy its subject, outfit, pose or background',
 };
 
 /** 结构化提示词构造器：把提示词拆成 6 个维度，拼成模型易读的完整描述。
@@ -291,10 +302,13 @@ export default function GeneratePage() {
     images.forEach((item: any, index: number) => {
       const role = refRoleOf(refAssetSource, item, index);
       if (role !== 'none' && REF_ROLE_EN[role]) {
-        clauses.push(`Use <Picture ${index + 1}> as ${REF_ROLE_EN[role]} reference.`);
+        clauses.push(`Use <Picture ${index + 1}> as ${REF_ROLE_EN[role]}.`);
       }
     });
-    return clauses.length ? clauses.join(' ') + ' ' : '';
+    if (!clauses.length) return '';
+    // P0 全局约束：多图一致性必须锁定为「一个人、重新渲染、光影自洽」，否则模型会拼贴参考图像素。
+    const globalRule = 'Generate ONE single person in the final image. Re-render the character from scratch in the target scene; do NOT paste or composite pixels from any reference. Unified lighting direction, consistent perspective and a soft contact shadow under the feet. No collage, no cutout look, no extra people.';
+    return clauses.join(' ') + ' ' + globalRule + ' ';
   };
 
   /** 当某张参考图被指定为「场景/背景」时，提示词里不能再有要求虚化/纯色背景的描述。
@@ -317,7 +331,7 @@ export default function GeneratePage() {
       .replace(/，{2,}/g, '，').replace(/^，|，$/g, '').trim();
     // 强绑定背景：实测（Temp/.../bg-lock3）发现反推里写死的"图N真实场景/建筑地面植被"会让模型
     // 嫌海报不够真实、退用别的图的真实场景。这里用兼容两类背景 + 排他的强绑定措辞覆盖它。
-    const lock = ' CRITICAL BACKGROUND LOCK: Use ONLY the reference image marked as background above to supply the background. Faithfully reproduce THAT image\'s background exactly - whether it is a real-world environment (buildings, ground, scenery, natural light) OR a flat graphic poster/illustration (geometric patterns, lines, text, colors, layout). Completely IGNORE the backgrounds of ALL other reference images; they only provide character identity, outfit, pose and style. NEVER replace the chosen background with a "more realistic" scene from another image. No pure-color or blurred background. 背景只能取自被标注为背景的那张参考图，如实复刻它的背景画面（真实环境或平面海报皆可），绝不使用其它参考图的背景，不要纯色/虚化。';
+    const lock = ' CRITICAL BACKGROUND LOCK: Use ONLY the reference image marked as background above to supply the background. Reproduce its background composition, graphics, text and colors - whether a real-world environment or a flat graphic poster/illustration - and re-light it naturally around the new character. If that image contains a person, IGNORE the person and use only the surroundings. Completely IGNORE the backgrounds of ALL other reference images; they only provide character identity, outfit, pose and style. NEVER replace the chosen background with a "more realistic" scene from another image. No pure-color or blurred background. 背景只能取自被标注为背景的那张参考图，呈现其构图、图形、文字与配色并按新人物重新布光（若图中有人物则忽略人物），绝不使用其它参考图的背景，不要纯色/虚化。';
     return cleaned ? `${cleaned}${/[。；;！？]$/.test(cleaned) ? '' : '。'}${lock}` : lock.trim();
   };
 
@@ -327,6 +341,34 @@ export default function GeneratePage() {
       ? refSelectedAssets
       : refUploadFileList.filter((f: any) => f.status === 'done');
     return images.map((item: any, index: number) => refRoleOf(refAssetSource, item, index));
+  };
+
+  /** P0：检测同一张图被分配多个不同用途。上传图用 SHA-256（同一文件改文件名也能识别），
+   *  素材库用 image_url 识别。生产 58–60 就是同一张全身图同时当「服装」和「姿势」。 */
+  const refRoleWarnings = (): string[] => {
+    const items = refAssetSource === 'library' ? refSelectedAssets : refUploadFileList.filter((f: any) => f.status === 'done');
+    const groups = new Map<string, Array<{ idx: number; role: string }>>();
+    items.forEach((item: any, idx: number) => {
+      const sig = refAssetSource === 'library'
+        ? `lib:${String(item.image_url || '').split('?')[0]}`
+        : `up:${String(item.response?.hash || item.hash || '')}`;
+      if (!sig || sig.endsWith(':')) return;
+      const role = refRoleOf(refAssetSource, item, idx);
+      if (role === 'none') return;
+      const list = groups.get(sig) || [];
+      list.push({ idx: idx + 1, role });
+      groups.set(sig, list);
+    });
+    const warnings: string[] = [];
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const roles = Array.from(new Set(list.map((x) => x.role)));
+      if (roles.length < 2) continue;
+      const nums = list.map((x) => x.idx).join('、');
+      const labels = roles.map((r) => refRoleOptions.find((o) => o.value === r)?.label || r).join(' / ');
+      warnings.push(`第 ${nums} 张是同一张图，却分别设为「${labels}」。模型会把整张图的人物照搬，建议换成不同图片，或只保留一种用途。`);
+    }
+    return warnings;
   };
 
   /** 构造器中已选的维度，作为「生成目标」一起传给 AI 反推；未选的不传 */
@@ -770,10 +812,11 @@ export default function GeneratePage() {
       const formData = new FormData();
       formData.append('file', options.file);
       try {
+        const hash = await sha256File(options.file?.originFileObj || options.file);
         const { data } = await api.post('/api/media/upload', formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
-        options.onSuccess(data);
+        options.onSuccess({ ...data, hash });
       } catch (err: any) {
         options.onError(err);
       }
@@ -1211,13 +1254,21 @@ export default function GeneratePage() {
           <Form form={formRefConsistency} layout="vertical" onFinish={(v) => {
             const images = refImageUrls();
             if (!images.length) { message.warning('请先选择或上传至少一张角色参考图'); return; }
+            // P0：同一张图同时承担两种用途（尤其服装+姿势）时，模型只能整图搬运，提示词救不回来。
+            // 只警告无效——生产 task60 实测新提示词出图与原结果几乎一样，必须阻止提交并让用户拆图。
+            const conflicts = refRoleWarnings();
+            if (conflicts.length) {
+              message.warning(`参考图用途冲突：${conflicts[0]}可改为不同图片，或把其中一张设为「不指定」并把动作写进描述。`);
+              return;
+            }
             // 复用图生图接口：多张参考图 + 一致性提示词走 Agnes extra_body.image。
             // 参考图用途前缀放在提示词最前，明确告诉模型第 N 张图负责什么，避免多图特征串味。
             // 传 source 标记便于历史/后端识别这是一致性模式（后端 whitelist 会忽略未知字段，不影响）。
             const prefix = buildRefRolePrefix();
             const roles = refRolesInOrder();
             // 锁定背景时剔除提示词里"虚化/纯色背景"等冲突指令，避免模型优先虚化导致图N背景不生效
-            const finalPrompt = sanitizePromptForSceneLock(`${prefix}${String(v.prompt || '')}`, roles);
+            // P0：只对用户输入做冲突清洗，英文用途前缀保持原样（此前整串切分会把英文逗号改成中文逗号）。
+            const finalPrompt = `${prefix}${sanitizePromptForSceneLock(String(v.prompt || ''), roles)}`;
             doGenerate('/api/generate/image-to-image', {
               ...v,
               prompt: finalPrompt,
@@ -1330,6 +1381,18 @@ export default function GeneratePage() {
                   </div>
                 )}
               </Form.Item>
+            )}
+
+            {refRoleWarnings().length > 0 && (
+              <Alert
+                type="warning" showIcon style={{ marginBottom: 16 }}
+                message="参考图用途冲突"
+                description={
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {refRoleWarnings().map((w, i) => <li key={i}>{w}</li>)}
+                  </ul>
+                }
+              />
             )}
 
             <Form.Item name="prompt" label="一致性描述" rules={[{ required: true, message: '请输入要改变的内容' }]}>
