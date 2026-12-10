@@ -1,5 +1,30 @@
 # 修复日志
 
+## 2026-12-10 16:55 强绑定背景措辞修复「选海报作背景却用了别的真实场景」（已部署 + 生产出图验证通过）
+> 用户生产实测：第 6 张是蓝色几何海报、标记为「场景/背景」，结果图却用了第 3 张雪夜电车真实场景；或选第 3 张却没应用。用户上传了海报原图，问是否背景不明显导致模型读不到。结论：**不是图片不明显、也不是 `<Picture N>` 序号错位**，而是提示词内部语义冲突。用户选「改强绑定措辞（推荐）」。
+
+### 根因与实验（`Temp/qwenwork/studio1209/probe-bg-role2/bg-lock3/bg-lock4`）
+- task54 的 prompt 正确写了 `Use <Picture 6> as the background scene reference`，图片数组顺序也正确；图3=雪夜电车实景，图6=蓝金几何海报。
+- 受控出图：G 当前措辞 → 复现，用了图3；H 强绑定英文措辞（只用指定背景图 + 忽略其它图背景 + 兼容真实环境/平面海报）→ 成功锁定图6；I 指定图3 → 正常；J 只追加新 lock 到冲突中文后 → 仍失败；L 清冲突从句 + 强绑定 lock → 成功。
+- 结论：反推/构造器写死的「真实场景/建筑、地面、植被与光线」会让模型嫌海报「不够真实」，退回别的图里的真实场景。**必须清掉冲突来源从句，不能只追加 lock。**
+
+### 实现（前端 + 后端）
+- 前端 `Generate/index.tsx`：`sanitizePromptForSceneLock()` 的 `isConflict` 增加剔除「真实场景|真实环境|保留其建筑|^地面$|植被与光线|建筑、地面|空间结构|地面与墙面」从句；lock 改成 `CRITICAL BACKGROUND LOCK` 强绑定措辞（只用被标注为背景的图、如实复刻真实环境或平面海报、忽略其它图背景、禁止替换为更真实场景）。
+- 后端 `utils/ai-service.util.ts`：`roleLabels.scene` 改为兼容真实环境与平面海报；新增 `sceneExclusiveRule`；`backgroundRule` / fallback `sceneBackgroundRule` 去掉写死「真实场景/建筑/地面/植被」，改成背景排他 + 兼容两类背景。
+- 顺手把一致性表单文案「上传同一角色的 1–3 张」改成「上传参考图（最多 6 张）」，与实际 6 张上限一致。
+
+### 关键 bug（本次踩坑）
+- 全量探针一开始失败：提交 prompt 只剩 lock，`<Picture N>` 前缀和原 prompt 全被删。
+- 根因：`isConflict` 最后一个条件写成**正则字面量** `/真实场景|…/;`，漏了 `.test(s)`。正则对象恒为 truthy ⇒ 每个分句都被判冲突删除。已补 `.test(s)`。**教训：复合 `||` 条件里每个分支都必须是布尔表达式，正则字面量不会自动转布尔调用。**
+
+### 验证（全绿）
+- 前后端 tsc、后端 jest 79/79；前端干净构建入口 `index-DVhnfE96.js`。
+- 本地探针全量：stage1 16/16、stage2 9/9、stage3 20/20、consistency 8/8、struct 6/6、roles 11/11、smart-roles 5/5、bg-conflict 14/14、i2i-max6 5/5、img-zoom 7/7。
+- 更新 3 个过期探针（非产品回归）：stage1 补 mock `credit-rules`（否则 401 弹「登录已过期」挡点击）；consistency 断言改正式文案（无测试中/LoRA）；struct 断言改模板已删 + 构造器 6 维度。bg-conflict 新增真实场景从句剔除、强绑定兼容海报、保留负向句断言。
+- 生产部署：前端覆盖式发布 + 后端切 `dist/src/utils/ai-service.util.js`（依 ffmpeg 漏切教训核对依赖链），回滚点 `rollback/frontend-dist-20261210-165200-pre-strongbg.tar.gz` + `rollback/ai-service.util.pre-strongbg-20261210.js`；sha256 本地/远端一致；`node --check` 过；pm2 restart 82→83；site=200/api=401；error.log 无新错。
+- 生产 UI 探针 `deploy1210d/prod-ui-strongbg.cjs` 10/10：正式文案、`<Picture N>` 前缀保留、真实场景从句剔除、负向句保留、强绑定 lock 与海报兼容措辞存在、3 图提交、0 pageerror。
+- **生产真实出图 task 57**：用 task54 同样 6 张图、图6=蓝金海报标记背景，结果图 `strongbg-final.png` 完整复刻蓝金几何海报背景（金色圆环/菱形线条/星星/竖排文字），**没有再用图3雪夜场景**；扣 5 分、completed、无错误。
+
 ## 2026-12-10 16:12 参考图缩略图点击放大核对功能（已部署 + 已推送）
 > 用户要求：本地和生产都能加，给上传的图片加点击放大，方便核对是否传错。纯前端功能，后端不动。
 

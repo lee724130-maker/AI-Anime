@@ -2776,15 +2776,20 @@ export class AIServiceUtil {
       face: '五官 / 身份（脸型、五官、发型、肤色）',
       outfit: '服装 / 配饰（上衣、下装、外套、鞋履、颜色、材质、配件）',
       pose: '姿势 / 动作（体态、手势、站姿、朝向）',
-      scene: '场景 / 背景（环境、建筑、光线、色调）',
+      scene: '场景 / 背景（该图的背景画面：可能是真实环境，也可能是平面海报/插画的图形、文字、配色，两种都要如实保留）',
       style: '风格 / 画风（绘画风格、材质质感、渲染方式）',
       none: '自由参考（自行判断该图最值得提取的特征）',
     };
     const roleLines = isI2i && roleHints?.length
       ? roleHints.map((r, i) => `图${i + 1}：${roleLabels[r] || roleLabels.none}`).join('\n')
       : '';
+    // 背景排他：多图里最容易出错的是背景——模型会嫌海报"不够真实"而退用别的图的真实场景。
+    // 必须点名"只从指定为背景的那张图取背景，忽略其它图背景，不要替换为更真实的场景"。
+    const sceneExclusiveRule = roleHints?.includes('scene')
+      ? '\n背景排他铁律：只有被指定为「场景/背景」的那张图提供背景；其它图只提供身份/服装/姿势/风格，绝不使用它们的背景。即使背景图是平面海报或插画（非真实场景），也必须如实复刻它的背景画面，禁止改用其它图里更真实的场景来替代。'
+      : '';
     const roleInstruction = roleLines
-      ? `\n\n【用户已为每张参考图指定用途，必须严格遵守】\n${roleLines}\n禁止套用默认的「第1张身份、第2张服装、第3张姿势」顺序；每张图只提取其指定用途范围内的特征。`
+      ? `\n\n【用户已为每张参考图指定用途，必须严格遵守】\n${roleLines}\n禁止套用默认的「第1张身份、第2张服装、第3张姿势」顺序；每张图只提取其指定用途范围内的特征。${sceneExclusiveRule}`
       : '';
     // 用户在结构化构造器里选的维度 = 明确生成目标，必须原样写进反推结果，
     // 否则反推只会描述「图里有什么」，无法体现「我要生成什么」。
@@ -2800,7 +2805,7 @@ export class AIServiceUtil {
     // 构造器选了场景/背景类目标时，也不该再强制纯色背景
     const wantsScene = !!roleHints?.includes('scene') || !!structuredHints?.some((s) => /背景|场景/.test(s));
     const backgroundRule = wantsScene
-      ? '明确要求生成「单张完整人像照片、一个人物」，涉及场景/背景时采用用户选定目标与参考图中的环境、建筑与光线；取消纯色背景要求；'
+      ? '明确要求生成「单张完整画面、一个人物」，背景严格采用被指定为场景/背景的那张图：如实复刻该图背景画面，无论是真实环境（建筑、地面、光线）还是平面海报/插画（图形、文字、配色、版式）都要保留；绝不使用其它参考图的背景，也不要替换为更真实的场景；不得纯色背景；'
       : '明确要求生成「单张完整人像照片、一个人物、纯色简洁背景」；';
     const lengthRule = structuredLines ? '250 字以内' : '150 字以内';
     const systemPrompt = isI2i
@@ -3007,7 +3012,7 @@ ${strictRules[strictness]}
         : '';
       const wantsSceneFallback = !!roleHints?.includes('scene') || !!structuredHints?.some((s) => /背景|场景/.test(s));
       const sceneBackgroundRule = wantsSceneFallback
-        ? '并采用用户指定为场景/背景的参考图中的环境（不要纯色背景）'
+        ? '背景严格且只采用被指定为场景/背景的那张图，如实复刻其背景画面（真实环境或平面海报/插画的图形文字配色皆可），忽略其它图的背景，不要纯色背景'
         : '并明确「生成单张完整人像照片、一个人物、纯色简洁背景」';
       const structuredFallback = structuredHints?.length
         ? `\n用户选定的生成目标（必须完整纳入输出）：\n${structuredHints.join('\n')}`

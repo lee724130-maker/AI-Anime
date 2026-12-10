@@ -305,15 +305,20 @@ export default function GeneratePage() {
     if (!roles.includes('scene')) return prompt;
     const isConflict = (s: string) =>
       /虚化|浅景深|柔焦|bokeh/i.test(s) ||
-      (/纯色/.test(s) && !/严禁|不要|避免|禁止|取消|不用|非纯色/.test(s));
+      (/纯色/.test(s) && !/严禁|不要|避免|禁止|取消|不用|非纯色/.test(s)) ||
+      // 剔除写死"真实场景/建筑地面植被"的背景来源从句：会让模型嫌海报不真实而换用别的图场景。
+      // 按逗号切分后这些词会散成碎片（保留其建筑 / 地面 / 植被与光线氛围），故逐碎片匹配。
+      /真实场景|真实环境|保留其建筑|^地面$|植被与光线|建筑、地面|空间结构|地面与墙面/.test(s);
     const cleaned = String(prompt || '')
       .split(/(?<=[。；;！？\n])/)
       .map((seg) => seg.split(/[，,]/).map((c) => c.trim()).filter(Boolean)
         .filter((c) => !isConflict(c)).join('，'))
       .filter(Boolean).join('')
       .replace(/，{2,}/g, '，').replace(/^，|，$/g, '').trim();
-    const lock = '背景必须完整采用指定为场景/背景的参考图中的场景环境，保留其构图、陈设、颜色与光线，不要虚化背景，不要用纯色背景，不要改变背景内容；人物与背景自然融合，光照方向一致。';
-    return cleaned ? `${cleaned}${/[。；;！？]$/.test(cleaned) ? '' : '。'}${lock}` : lock;
+    // 强绑定背景：实测（Temp/.../bg-lock3）发现反推里写死的"图N真实场景/建筑地面植被"会让模型
+    // 嫌海报不够真实、退用别的图的真实场景。这里用兼容两类背景 + 排他的强绑定措辞覆盖它。
+    const lock = ' CRITICAL BACKGROUND LOCK: Use ONLY the reference image marked as background above to supply the background. Faithfully reproduce THAT image\'s background exactly - whether it is a real-world environment (buildings, ground, scenery, natural light) OR a flat graphic poster/illustration (geometric patterns, lines, text, colors, layout). Completely IGNORE the backgrounds of ALL other reference images; they only provide character identity, outfit, pose and style. NEVER replace the chosen background with a "more realistic" scene from another image. No pure-color or blurred background. 背景只能取自被标注为背景的那张参考图，如实复刻它的背景画面（真实环境或平面海报皆可），绝不使用其它参考图的背景，不要纯色/虚化。';
+    return cleaned ? `${cleaned}${/[。；;！？]$/.test(cleaned) ? '' : '。'}${lock}` : lock.trim();
   };
 
   /** 与 <Picture N> 同序的用途列表，传给 AI 反推接口，避免它按默认顺序乱分配角色 */
@@ -1223,7 +1228,7 @@ export default function GeneratePage() {
             <Alert
               type="info" showIcon style={{ marginBottom: 16 }}
               message="参考图一致性"
-              description="上传同一角色的 1–3 张参考图，为每张图指定用途，模型会保持角色身份，只换场景、动作与光线。可用结构化构造器设定景别、场景、光线、质感与背景，AI 反推会把这些目标一起写进提示词。"
+              description="上传参考图（最多 6 张），为每张图指定用途，模型会保持角色身份，只换场景、动作与光线。可用结构化构造器设定景别、场景、光线、质感与背景，AI 反推会把这些目标一起写进提示词。"
             />
             <Form.Item label="角色参考图来源" style={{ marginBottom: 8 }}>
               <Segmented value={refAssetSource} onChange={(v) => {
