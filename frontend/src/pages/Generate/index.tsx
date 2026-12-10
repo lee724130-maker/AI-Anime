@@ -287,6 +287,25 @@ export default function GeneratePage() {
     return clauses.length ? clauses.join(' ') + ' ' : '';
   };
 
+  /** 当某张参考图被指定为「场景/背景」时，提示词里不能再有要求虚化/纯色背景的描述。
+   *  实测（Temp/qwenwork/studio1209/bg-lock2）：同一组图，"大头照特写+85mm浅景深背景虚化"+
+   *  "以图3为背景" → 模型优先执行虚化，背景没锁住；去掉矛盾指令后图3背景完整复刻。
+   *  这里在提交前剔除冲突短语（负向句如"严禁纯色背景"保留），并追加背景锁定强化。 */
+  const sanitizePromptForSceneLock = (prompt: string, roles: string[]): string => {
+    if (!roles.includes('scene')) return prompt;
+    const isConflict = (s: string) =>
+      /虚化|浅景深|柔焦|bokeh/i.test(s) ||
+      (/纯色/.test(s) && !/严禁|不要|避免|禁止|取消|不用|非纯色/.test(s));
+    const cleaned = String(prompt || '')
+      .split(/(?<=[。；;！？\n])/)
+      .map((seg) => seg.split(/[，,]/).map((c) => c.trim()).filter(Boolean)
+        .filter((c) => !isConflict(c)).join('，'))
+      .filter(Boolean).join('')
+      .replace(/，{2,}/g, '，').replace(/^，|，$/g, '').trim();
+    const lock = '背景必须完整采用指定为场景/背景的参考图中的场景环境，保留其构图、陈设、颜色与光线，不要虚化背景，不要用纯色背景，不要改变背景内容；人物与背景自然融合，光照方向一致。';
+    return cleaned ? `${cleaned}${/[。；;！？]$/.test(cleaned) ? '' : '。'}${lock}` : lock;
+  };
+
   /** 与 <Picture N> 同序的用途列表，传给 AI 反推接口，避免它按默认顺序乱分配角色 */
   const refRolesInOrder = (): string[] => {
     const images = refAssetSource === 'library'
@@ -1172,9 +1191,12 @@ export default function GeneratePage() {
             // 参考图用途前缀放在提示词最前，明确告诉模型第 N 张图负责什么，避免多图特征串味。
             // 传 source 标记便于历史/后端识别这是一致性模式（后端 whitelist 会忽略未知字段，不影响）。
             const prefix = buildRefRolePrefix();
+            const roles = refRolesInOrder();
+            // 锁定背景时剔除提示词里"虚化/纯色背景"等冲突指令，避免模型优先虚化导致图N背景不生效
+            const finalPrompt = sanitizePromptForSceneLock(`${prefix}${String(v.prompt || '')}`, roles);
             doGenerate('/api/generate/image-to-image', {
               ...v,
-              prompt: `${prefix}${String(v.prompt || '')}`,
+              prompt: finalPrompt,
               images,
               source: 'ref-consistency',
             }, formRefConsistency);
