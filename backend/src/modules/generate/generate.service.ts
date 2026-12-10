@@ -17,8 +17,9 @@ import { promisify } from 'util';
 import axios from 'axios';
 const execFileAsync = promisify(execFile);
 
-/** 图片生图片参考图上限（官方体验价下第 4 张起也免费；文档未写张数硬上限，与前端 MAX_LIBRARY_ASSETS 对齐） */
-const I2I_MAX_IMAGES = 9;
+/** 图片生图片参考图上限。Agnes 图片 API 硬上限 6 张（2026-12-10 生产实测：传 7 张报 400「输入图数量不能超过 6」）。
+ *  超限时在扣费前拒绝（normalizeI2I 抛错），不静默截断——避免第 7 张被丢弃且 prompt 里残留 <Picture 7> 指向不存在的图。 */
+const I2I_MAX_IMAGES = 6;
 
 @Injectable()
 export class GenerateService implements OnModuleDestroy {
