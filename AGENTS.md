@@ -1,5 +1,25 @@
 # 修复日志
 
+## 2026-12-10 15:53 修复生产「400 输入图数量不能超过 6」（已部署 + 已推送）
+> 用户生产实测传 7 张参考图报 400、积分已退、出图失败。我 15:32 用 2 张图验证成功，所以是**特定张数**触发。
+
+### 根因
+- 生产日志：`Agnes agnes-image-2.5-flash 图片#1 失败（HTTP 400）: 输入图数量不能超过 6（当前 7）`。
+- **Agnes 图片 API 硬上限 6 张**（此前记录的「文档未写硬上限」被生产实测推翻）。项目前后端 `I2I_MAX_IMAGES = 9`，比实际上限多 3 → 选到第 7 张必 400。
+- 400 经 Agnes 两层模型重试（2.5/2.1 flash）后抛 `All Agnes models failed`，前端只显示 `Request failed with status code 400`（UNKNOWN）。积分正常退款。
+
+### 修复（本地 commit `f152066`，前后端各 1 文件）
+- 前端 `frontend/src/pages/Generate/index.tsx` `I2I_MAX_IMAGES` 9 → 6：选满 6 张后第 7 张置灰不可点（文案全用常量插值，自动变 6/6）。
+- 后端 `backend/src/modules/generate/generate.service.ts` `I2I_MAX_IMAGES` 9 → 6：`normalizeI2I` 在**扣费前** `throw BadRequestException('最多支持 6 张参考图片')`，不静默截断（避免第 7 张被丢 + prompt 残留 `<Picture 7>` 指向不存在的图）。
+- 未改 Agnes 调用、计费、接口协议。
+
+### 验证（全绿）
+- 前后端 tsc、后端 jest 79/79、前端干净构建（入口 `index-XQva--QI.js`，google 文件保留）。
+- 探针：`probe-gen-roles` 11/11、`probe-gen-smart-roles` 5/5、`probe-bg-conflict` 11/11、新 `probe-i2i-max6` 5/5（第 7 张置灰+点击无效），0 pageerror。
+- **生产部署**：前端覆盖式发布（入口 `index-Rr53yKDd.js` → `index-XQva--QI.js`）+ 后端切 `generate.service.js`(+map)（node --check 过），pm2 restart（81→82），site=200/api=401。回滚点 `rollback/frontend-dist-20261210-155100-pre-max6.tar.gz` + `rollback/generate.service.pre-max6-20261210.js`。
+- **生产端到端**：① 提交 7 张 → HTTP 400「最多支持 6 张参考图片」，积分 9994→9994 **未扣**（扣费前拒绝）；② 生产 UI 探针 5/5（6/6、第 7 张置灰、不可选）；③ 2 张正常出图 task 53 completed 扣 5 分，无回归。error.log 无新错。
+- GitHub：代码 `f152066` 与 AGENTS 断点均已推送，0/0 同步。
+
 ## ⚠️ 部署教训（2026-12-10 15:33）生产漏切 ffmpeg.util.js 导致 findFfmpeg 报错
 - 用户生产实测报 `(0, ffmpeg_util_1.findFfmpeg) is not a function`，积分已退、出图与参考图无关。
 - **根因**：12-09 修 ffmpeg ENOENT 时本地改了 `backend/src/utils/ffmpeg.util.ts` 导出 `findFfmpeg()`，但 12-09 上线只切了 ai-service.util / generate.service / generate.controller **三个** js，**漏切 ffmpeg.util.js**。生产 generate.service 调 `findFfmpeg` 拿到 undefined → 在读参考图前就抛错，根本没到 Agnes。
