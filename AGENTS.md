@@ -1,6 +1,15 @@
 # 修复日志
 
-## 2026-12-10 15:23 修复「图3选场景/背景但生成图未用图3背景」（本地已提交，未部署）
+## ⚠️ 部署教训（2026-12-10 15:33）生产漏切 ffmpeg.util.js 导致 findFfmpeg 报错
+- 用户生产实测报 `(0, ffmpeg_util_1.findFfmpeg) is not a function`，积分已退、出图与参考图无关。
+- **根因**：12-09 修 ffmpeg ENOENT 时本地改了 `backend/src/utils/ffmpeg.util.ts` 导出 `findFfmpeg()`，但 12-09 上线只切了 ai-service.util / generate.service / generate.controller **三个** js，**漏切 ffmpeg.util.js**。生产 generate.service 调 `findFfmpeg` 拿到 undefined → 在读参考图前就抛错，根本没到 Agnes。
+- 核实：diff 生产/本地 dist 的 ffmpeg.util.js **唯一差异**就是缺 `exports.findFfmpeg = findFfmpeg;` 一行。
+- 修复：补切本地 `dist/utils/ffmpeg.util.js` → 生产 `dist/src/utils/ffmpeg.util.js`（node --check 过），回滚备份旧版到 `rollback/ffmpeg.util.pre-bgbfix-20261210.js`，`pm2 restart ai-anime-backend --update-env`（restarts 80→81）。
+- 验证：生产直接 `require` 调用 `findFfmpeg()` 返回 function、路径 `/home/www/ai-anime/backend/tools/ffmpeg/ffmpeg` 存在；**真实出图端到端** task 51 completed、扣 5 分、无报错、结果图 `/static/i2i_51_...png` 确认用了参考图角色+背景（银发黑衣角色+街道夜景），非空白/非无关图。error.log 无新错。
+- **教训固化**：以后凡后端改了某个 util/模块并要上线，必须按编译后**实际 import 依赖链**核对所有变更 js，不能只切「业务 service/controller」——底层 util 漏切会在生产运行时炸。上线前用 `grep` 对比生产/本地被改动模块的导出符号。
+- 本次为生产热修复（前端无新代码），**GitHub 无需额外推送**（代码 2613d10 已在昨天/今天同步；ffmpeg.util 的源码改动早在 12-09 `dd577a3` 已推送，仅生产部署遗漏）。
+
+## 2026-12-10 15:23 修复「图3选场景/背景但生成图未用图3背景」（本地已提交，已部署生产）
 > 用户 12-09 实测的待修 bug，今天从断点开工定位并修复。根因**不是** `<Picture N>` 语法失效，而是**提示词内部指令冲突**：某张图用途选 `scene` 锁背景时，构造器/AI 反推又同时写出「大头照特写 + 85mm浅景深背景自然虚化」这类要求虚化背景的指令，模型优先执行了虚化 → 背景没锁住。用户选择修复方案：**自动消除冲突**（提交前剔除矛盾描述，用户无需改操作）。
 
 ### 排查过程（受控出图实验，全部真实调 Agnes `agnes-image-2.5-flash`）
