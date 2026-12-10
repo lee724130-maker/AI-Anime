@@ -1,5 +1,36 @@
 # 修复日志
 
+## 2026-12-10 17:35 历史图片加载延迟 1 分钟：缩略图 + 6 小时稳定签名（已部署 + 生产验收通过）
+> 用户反馈：打开 generate/history 或 generate 页，图片约 1 分钟后才显示。担心是内存爆满。核查结论：**不是内存，也不是后端卡死**；是「列表把原图当缩略图」+「签名 URL 每次变化导致浏览器缓存完全失效」叠加。
+
+### 根因证据
+- 生产 load `0.00`、内存 `717Mi/1.6Gi`、后端 pm2 约 209MB、磁盘 57%，无 OOM 迹象。
+- `backend/output` 86 文件 301MB；单张生成图 2–4MB，最大 3.83MB。历史页 `pageSize=10` 用 `<Image width=48/60>` 但直接加载原图 → 首屏 10–30MB。
+- 实测单张 1.1MB 原图耗时 4.9s（约 232KB/s）。
+- `SignStaticUrlsInterceptor` 每次响应都调 `fileUrl.sign()`，旧 `exp = now + 6h` 逐秒变化；连续两次请求同一图片 exp `1796915219 → 1796915221`，URL 不同 → 浏览器缓存永远 miss；`Cache-Control: public, max-age=0`。
+
+### 实现（本地 commit `99c8689`）
+- 新增 `backend/src/utils/image-thumb.util.ts`：ffmpeg 生成 360px JPEG 缩略图（约 20–70KB），幂等、失败返回 null 不影响任务；只写磁盘，不进内存/Redis。
+- `runImageToImage` / 文生图结果新增 `thumb_url`；前端 `HistoryTable`、`Generate` 右侧历史、缩略图轮播、`StudioEditor` 历史列表统一优先用 `thumb_url`，点开预览仍取原图，旧记录回退原图。
+- `file-url.service.ts` 新增 `staticExpWindow()`：`exp` 按 6 小时窗口右边界取整，窗口内 URL 稳定、跨窗口才换；链接最长有效期仍是 6 小时，**不放宽安全策略**。
+- `main.ts` 给 `/static` 加 `Cache-Control: public, max-age=21600`，与签名窗口对齐。缓存落在浏览器本地磁盘和服务器磁盘，均不占 Node 内存。
+- 新增 `file-url.service.spec.ts` 3 条；回填脚本 `Temp/qwenwork/deploy1210e/backfill-thumbs.cjs` 幂等补旧图缩略图与 DB `output_data.thumb_url`。
+
+### 部署前防遗留核对（吸取 ffmpeg.util.js 漏切教训）
+- 本地 4 个编译产物逐项 `node --check` + sha256；与生产现存 3 个 js 逐个 diff，确认只有预期差异（cache header / staticExpWindow / thumb 调用），`ffmpeg.util.js` 与生产完全一致。
+- 后端包**文件清单严格等于 8 个预期文件**，不多不少；每个文件 marker 校验；部署脚本内含完整回滚函数（前端 dist tar + 3 个后端 js 备份）。
+- 上传前后 sha256 双向一致：`b0e484a6…`（前端）、`c55a14d6…`（后端）。
+
+### 验证（全绿）
+- 前后端 tsc、后端 jest **82/82**；本地全量浏览器探针 **105/105**（新增 `probe-thumbs` 4/4）。
+- 本地签名稳定性：连续两次 tasks 请求，原图与缩略图签名 URL **完全一致**；静态响应头 `Cache-Control: public, max-age=21600`。
+- 本地回填：118 张缩略图，69 行 / 72 个结果项补 `thumb_url`；1.1MB → 19.5KB。
+- 生产部署 17:34：前端入口 `index-DVhnfE96.js → index-BZ5ticxM.js`；生产回填 72 张缩略图、33 行 / 36 项 DB；pm2 restart 83→84，site=200/api=401，error.log 无新错。
+- 生产 API：同一图片两次请求原图/缩略图签名 URL 完全一致，`thumb_url` 存在。
+- 生产实测：缩略图 **68KB / 0.16s**，原图 **1.57MB / 2.73s**（约 23 倍体积差）；生产 UI 探针 `prod-ui-thumbs` 4/4（历史表格用缩略图、预览取原图、generate 历史用缩略图、0 pageerror）。
+- 生产内存 196.9MB（比部署前更低），缩略图总磁盘仅 +3MB。
+- 回滚点：`rollback/frontend-dist-20261210-173500-pre-thumbs.tar.gz` + 3 个后端 js 备份。
+
 ## 2026-12-10 16:55 强绑定背景措辞修复「选海报作背景却用了别的真实场景」（已部署 + 生产出图验证通过）
 > 用户生产实测：第 6 张是蓝色几何海报、标记为「场景/背景」，结果图却用了第 3 张雪夜电车真实场景；或选第 3 张却没应用。用户上传了海报原图，问是否背景不明显导致模型读不到。结论：**不是图片不明显、也不是 `<Picture N>` 序号错位**，而是提示词内部语义冲突。用户选「改强绑定措辞（推荐）」。
 
