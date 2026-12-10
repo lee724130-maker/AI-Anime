@@ -266,7 +266,10 @@
 .gen-asset__tabs { margin-bottom: var(--sp-3); }
 .gen-asset__hint { text-align: center; padding: 20px; color: var(--text-muted); }
 .gen-asset__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--sp-3); max-height: 340px; overflow-y: auto; padding: 2px; }
-.gen-asset__cell { cursor: pointer; border: 2px solid transparent; border-radius: var(--r-sm); overflow: hidden; background: var(--card); padding: 4px; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+.gen-asset__cell { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: var(--r-sm); overflow: hidden; background: var(--card); padding: 4px; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+/* 素材库格子右上角放大镜：点它放大查看，不触发整格选中 */
+.gen-asset__zoom { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; cursor: zoom-in; opacity: .82; transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.gen-asset__cell:hover .gen-asset__zoom, .gen-asset__zoom:hover { opacity: 1; background: rgba(0,0,0,.78); }
 .gen-asset__cell:hover { transform: translateY(-2px); border-color: var(--line-strong); }
 .gen-asset__cell[data-on="1"] { border-color: var(--primary); background: var(--primary-bg); }
 .gen-asset__cell[data-dim="1"] { opacity: .5; }
@@ -308,6 +311,9 @@
 .gen-struct__label { flex: 0 0 68px; font-size: var(--fs-xs); color: var(--text-secondary); }
 .gen-sel--upload { margin-top: 12px; margin-bottom: 0; }
 .gen-sel__item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 118px; padding-bottom: 2px; }
+/* 参考图缩略图点击放大：鼠标提示可放大，hover 轻微提亮 */
+.gen-thumb { cursor: zoom-in; transition: filter var(--t-fast) var(--ease); }
+.gen-thumb:hover { filter: brightness(1.08); }
 .gen-sel__role.ant-select { width: 112px; }
 .gen-sel__role .ant-select-selector { font-size: var(--fs-xs); }
 

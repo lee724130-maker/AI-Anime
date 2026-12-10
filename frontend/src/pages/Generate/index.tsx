@@ -4,7 +4,7 @@ import {
   Form, Select, Input, Button, Tag,
   message, Upload, Typography, Space, Image, Modal, Empty, Tooltip, Alert, Progress, Switch, Segmented,
 } from 'antd';
-import { InboxOutlined, SendOutlined, ReloadOutlined, BulbOutlined, PictureOutlined, VideoCameraOutlined, SaveOutlined, CloseCircleOutlined, DeleteOutlined, RobotOutlined, CloseOutlined, LoadingOutlined, LeftOutlined, RightOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { InboxOutlined, SendOutlined, ReloadOutlined, BulbOutlined, PictureOutlined, VideoCameraOutlined, SaveOutlined, CloseCircleOutlined, DeleteOutlined, RobotOutlined, CloseOutlined, LoadingOutlined, LeftOutlined, RightOutlined, InfoCircleOutlined, ZoomInOutlined } from '@ant-design/icons';
 import api from '../../services/api';
 import { useAuthStore } from '../../stores/authStore';
 import { progressLabel } from '../../utils/progressLabel';
@@ -240,6 +240,15 @@ export default function GeneratePage() {
   const [formTextToVideo] = Form.useForm();
   const [formImageToVideo] = Form.useForm();
   const [formImageToImage] = Form.useForm();
+
+  // 参考图点击放大：所有模式共用一套受控预览，方便用户核对上传/选择的图是否正确。
+  // 缩略图 onClick 只 openImagePreview（素材库格子会 stopPropagation 避免触发选中 toggle）。
+  const [imagePreview, setImagePreview] = useState<{ url: string; visible: boolean }>({ url: '', visible: false });
+  const openImagePreview = (url: string) => {
+    const final = getUrl(url);
+    if (final) setImagePreview({ url: final, visible: true });
+  };
+  const closeImagePreview = () => setImagePreview((p) => ({ ...p, visible: false }));
 
   // 图片生图片独立状态：不与其他 tab 共享 assetSource/uploadFileList/selectedLibraryAssets，
   // 避免串图、上传回调写错表单、提交后被 doGenerate 清空等耦合（方案 §11.3）
@@ -642,6 +651,7 @@ export default function GeneratePage() {
     multiple: true,
     maxCount: MAX_LIBRARY_ASSETS,
     fileList: uploadFileList,
+    onPreview: (file: any) => openImagePreview(file.response?.url || file.url),
     onChange(info: any) {
       setUploadFileList(info.fileList.slice(-MAX_LIBRARY_ASSETS));
       const urls = info.fileList
@@ -690,6 +700,7 @@ export default function GeneratePage() {
     multiple: true,
     maxCount: I2I_MAX_IMAGES,
     fileList: i2iUploadFileList,
+    onPreview: (file: any) => openImagePreview(file.response?.url || file.url),
     onChange(info: any) {
       const list = info.fileList.slice(-I2I_MAX_IMAGES);
       setI2iUploadFileList(list);
@@ -743,6 +754,7 @@ export default function GeneratePage() {
     multiple: true,
     maxCount: I2I_MAX_IMAGES,
     fileList: refUploadFileList,
+    onPreview: (file: any) => openImagePreview(file.response?.url || file.url),
     onChange(info: any) {
       const list = info.fileList.slice(-I2I_MAX_IMAGES);
       setRefUploadFileList(list);
@@ -948,7 +960,7 @@ export default function GeneratePage() {
                     <div className="gen-sel__row">
                       {selectedLibraryAssets.map((asset: any) => (
                         <div key={asset.id} className="gen-sel__item">
-                          <Image src={getUrl(asset.image_url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <Image src={getUrl(asset.image_url)} width={56} height={56} className="gen-thumb" style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} onClick={() => openImagePreview(asset.image_url)} />
                           <Tooltip title="取消选择">
                             <CloseCircleOutlined className="gen-sel__x" onClick={() => removeLibraryAsset(asset.id)} />
                           </Tooltip>
@@ -983,6 +995,9 @@ export default function GeneratePage() {
                             onClick={() => toggleLibraryAsset(asset)}
                           >
                             <Image src={imgUrl} alt={asset.name} width={112} height={112} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                            <Tooltip title="点击放大查看">
+                              <ZoomInOutlined className="gen-asset__zoom" onClick={(e) => { e.stopPropagation(); openImagePreview(asset.image_url); }} />
+                            </Tooltip>
                             <div className="gen-asset__name">{asset.name}</div>
                           </div>
                         );
@@ -1098,7 +1113,7 @@ export default function GeneratePage() {
                     <div className="gen-sel__row">
                       {i2iSelectedAssets.map((asset: any, idx: number) => (
                         <div key={asset.id} className="gen-sel__item">
-                          <Image src={getUrl(asset.image_url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <Image src={getUrl(asset.image_url)} width={56} height={56} className="gen-thumb" style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} onClick={() => openImagePreview(asset.image_url)} />
                           <span className="gen-sel__order">{idx + 1}</span>
                           <Tooltip title="取消选择">
                             <CloseCircleOutlined className="gen-sel__x" onClick={() => i2iRemoveAsset(asset.id)} />
@@ -1126,6 +1141,9 @@ export default function GeneratePage() {
                         return (
                           <div key={asset.id} className="gen-asset__cell" data-on={isSelected ? '1' : '0'} data-dim={!isSelected && i2iSelectedAssets.length >= I2I_MAX_IMAGES ? '1' : '0'} onClick={() => i2iToggleAsset(asset)}>
                             <Image src={getUrl(asset.image_url)} alt={asset.name} width={112} height={112} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                            <Tooltip title="点击放大查看">
+                              <ZoomInOutlined className="gen-asset__zoom" onClick={(e) => { e.stopPropagation(); openImagePreview(asset.image_url); }} />
+                            </Tooltip>
                             <div className="gen-asset__name">{asset.name}</div>
                           </div>
                         );
@@ -1231,7 +1249,7 @@ export default function GeneratePage() {
                     <div className="gen-sel__row">
                       {refSelectedAssets.map((asset: any, idx: number) => (
                         <div key={asset.id} className="gen-sel__item" data-ref-role-item={idx + 1}>
-                          <Image src={getUrl(asset.image_url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <Image src={getUrl(asset.image_url)} width={56} height={56} className="gen-thumb" style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} onClick={() => openImagePreview(asset.image_url)} />
                           <span className="gen-sel__order">{idx + 1}</span>
                           <Tooltip title="取消选择">
                             <CloseCircleOutlined className="gen-sel__x" onClick={() => refRemoveAsset(asset.id)} />
@@ -1265,6 +1283,9 @@ export default function GeneratePage() {
                         return (
                           <div key={asset.id} className="gen-asset__cell" data-on={isSelected ? '1' : '0'} data-dim={!isSelected && refSelectedAssets.length >= I2I_MAX_IMAGES ? '1' : '0'} onClick={() => refToggleAsset(asset)}>
                             <Image src={getUrl(asset.image_url)} alt={asset.name} width={112} height={112} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                            <Tooltip title="点击放大查看">
+                              <ZoomInOutlined className="gen-asset__zoom" onClick={(e) => { e.stopPropagation(); openImagePreview(asset.image_url); }} />
+                            </Tooltip>
                             <div className="gen-asset__name">{asset.name}</div>
                           </div>
                         );
@@ -1290,7 +1311,7 @@ export default function GeneratePage() {
                     <div className="gen-sel__row">
                       {refUploadFileList.filter((f: any) => f.status === 'done').map((f: any, idx: number) => (
                         <div key={f.uid} className="gen-sel__item" data-ref-role-item={idx + 1}>
-                          <Image src={getUrl(f.response?.url || f.url)} width={56} height={56} style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} />
+                          <Image src={getUrl(f.response?.url || f.url)} width={56} height={56} className="gen-thumb" style={{ objectFit: 'cover', borderRadius: 6 }} preview={false} onClick={() => openImagePreview(f.response?.url || f.url)} />
                           <span className="gen-sel__order">{idx + 1}</span>
                           <Select
                             size="small" className="gen-sel__role" data-ref-role={idx + 1}
@@ -1904,6 +1925,18 @@ export default function GeneratePage() {
           );
         })()}
       </Modal>
+
+      {/* 参考图点击放大：统一受控预览（所有模式共用）。缩略图不自带预览，点这里打开大图。 */}
+      <Image
+        className="gen-preview-image-anchor"
+        src={imagePreview.url || undefined}
+        style={{ display: 'none' }}
+        preview={{
+          visible: imagePreview.visible,
+          src: imagePreview.url || undefined,
+          onVisibleChange: (v) => { if (!v) closeImagePreview(); },
+        }}
+      />
 
       <style>{`@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }`}</style>
     </div>
