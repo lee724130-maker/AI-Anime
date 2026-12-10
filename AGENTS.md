@@ -1,5 +1,22 @@
 # 修复日志
 
+## 2026-12-10 16:12 参考图缩略图点击放大核对功能（已部署 + 已推送）
+> 用户要求：本地和生产都能加，给上传的图片加点击放大，方便核对是否传错。纯前端功能，后端不动。
+
+### 实现（本地 commit `91ed9c0`，前端 2 文件）
+- `frontend/src/pages/Generate/index.tsx`：新增页面级受控预览状态 `imagePreview` + `openImagePreview/closeImagePreview`，gen-root 末尾放一个隐藏的受控 `<Image preview={{visible,src,onVisibleChange}}>` 统一放大。
+- 三类缩略图接入：① 已选缩略图条（gen-sel__item，4 处）点图片直接放大；② 素材库格子（3 处）加独立放大镜角标 `ZoomInOutlined`（`.gen-asset__zoom`，stopPropagation），**点图片/名字仍=toggle 选中**（原交互保持），点角标才放大；③ 本地上传 Dragger（3 处 uploadProps）加 `onPreview` 走受控放大。
+- **交互教训**：最初让素材库格子图片点击直接放大，结果旧探针点格子中心触发预览遮罩、挡住后续点击——点图片=选中是核心习惯，不能改。改为独立放大镜角标解决冲突。
+- `generate.css` 加 `.gen-thumb`（cursor:zoom-in）与 `.gen-asset__zoom`（右上角圆钮、默认半透明常显、hover 加深）。
+
+### 验证（全绿）
+- 前端 tsc、干净构建（入口 `index-BFMb0Bhr.js`，google 文件保留）。
+- 新探针 `probe-img-zoom` 7/7（放大镜打开大图、src 正确、不误触选中、点缩略图仍可选中、已选缩略图放大、取消选择正常、0 pageerror）；上传列表用真实图片验证点击缩略图打开受控预览 src 正确。
+- 全量回归：roles 11/11、smart 5/5、bg-conflict 11/11、i2i-max6 5/5，无破坏。
+- 生产部署：覆盖式发布，入口 `index-XQva--QI.js` → `index-BFMb0Bhr.js`，site=200/api=401，marker `gen-asset__zoom` 在 bundle；回滚点 `rollback/frontend-dist-20261210-161000-pre-zoom.tar.gz`。后端无改动未重启。
+- 生产 UI 探针 `prod-ui-zoom` 8/8（5 卡片、放大镜角标、点开放大、src 正确、点缩略图仍可选中、已选缩略图放大、0 pageerror）。
+- GitHub：代码 `91ed9c0` 与 AGENTS 断点均已推送。
+
 ## 2026-12-10 15:53 修复生产「400 输入图数量不能超过 6」（已部署 + 已推送）
 > 用户生产实测传 7 张参考图报 400、积分已退、出图失败。我 15:32 用 2 张图验证成功，所以是**特定张数**触发。
 
