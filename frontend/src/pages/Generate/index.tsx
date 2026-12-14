@@ -315,7 +315,7 @@ export default function GeneratePage() {
    *  实测（Temp/qwenwork/studio1209/bg-lock2）：同一组图，"大头照特写+85mm浅景深背景虚化"+
    *  "以图3为背景" → 模型优先执行虚化，背景没锁住；去掉矛盾指令后图3背景完整复刻。
    *  这里在提交前剔除冲突短语（负向句如"严禁纯色背景"保留），并追加背景锁定强化。 */
-  const sanitizePromptForSceneLock = (prompt: string, roles: string[]): string => {
+  const sanitizePromptForSceneLock = (prompt: string, roles: string[], sceneDesc = ''): string => {
     if (!roles.includes('scene')) return prompt;
     const isConflict = (s: string) =>
       /虚化|浅景深|柔焦|bokeh/i.test(s) ||
@@ -329,9 +329,13 @@ export default function GeneratePage() {
         .filter((c) => !isConflict(c)).join('，'))
       .filter(Boolean).join('')
       .replace(/，{2,}/g, '，').replace(/^，|，$/g, '').trim();
-    // 强绑定背景：实测（Temp/.../bg-lock3）发现反推里写死的"图N真实场景/建筑地面植被"会让模型
-    // 嫌海报不够真实、退用别的图的真实场景。这里用兼容两类背景 + 排他的强绑定措辞覆盖它。
-    const lock = ' CRITICAL BACKGROUND LOCK: Use ONLY the reference image marked as background above to supply the background. Reproduce its background composition, graphics, text and colors - whether a real-world environment or a flat graphic poster/illustration - and re-light it naturally around the new character. If that image contains a person, IGNORE the person and use only the surroundings. Completely IGNORE the backgrounds of ALL other reference images; they only provide character identity, outfit, pose and style. NEVER replace the chosen background with a "more realistic" scene from another image. No pure-color or blurred background. 背景只能取自被标注为背景的那张参考图，呈现其构图、图形、文字与配色并按新人物重新布光（若图中有人物则忽略人物），绝不使用其它参考图的背景，不要纯色/虚化。';
+    // 2026-12-11 用户实测：lock 里写具体示例（蓝金海报/雨夜水岸）会让模型从「非背景」参考图里抄图案。
+    // 正确做法是让用户/构造器给出所选背景图自身的描述；没有描述时只做中性自概括，绝不列示例。
+    const desc = String(sceneDesc || '').trim().replace(/\s+/g, ' ').slice(0, 300);
+    const common = ' Completely IGNORE the backgrounds of ALL other reference images, even if they are visually striking, graphic, poster-like, scenic or colorfully patterned. Do NOT use any pattern, poster, scenery or color scheme from an image that is not marked as background. If the background image contains a person, IGNORE that person and use only the surroundings. Place the single character naturally in this background, re-light the character to match its color temperature, keep perspective consistent and add a soft contact shadow. No pure-color or blurred background.';
+    const lock = desc
+      ? ` CRITICAL BACKGROUND BINDING: The marked background image shows: ${desc}. Use ONLY this described background for the final image.${common} 背景处理：被标为背景的图是：${desc}。最终只使用这个背景；其它参考图的背景一律不用，即使更醒目、更像海报或图案丰富；若图中有人物则忽略人物，只取环境或图案；按新人物重新布光并补接地阴影；不要纯色/虚化。`
+      : ` CRITICAL BACKGROUND BINDING: Before drawing, silently identify the exact visible background content of the reference image marked as background in 5-10 concrete words, describing only that image's actual environment, colors, structures and layout. Then use ONLY that identified background for the final image.${common} 背景处理：先在脑中只用 5–10 个具体词概括被标为背景的那张图自身可见的环境、色彩、结构与布局，最终只使用这个概括出的背景；其它参考图的背景一律不用，即使更醒目、更像海报或图案丰富；若图中有人物则忽略人物，只取环境或图案；按新人物重新布光并补接地阴影；不要纯色/虚化。`;
     return cleaned ? `${cleaned}${/[。；;！？]$/.test(cleaned) ? '' : '。'}${lock}` : lock.trim();
   };
 
@@ -1268,7 +1272,7 @@ export default function GeneratePage() {
             const roles = refRolesInOrder();
             // 锁定背景时剔除提示词里"虚化/纯色背景"等冲突指令，避免模型优先虚化导致图N背景不生效
             // P0：只对用户输入做冲突清洗，英文用途前缀保持原样（此前整串切分会把英文逗号改成中文逗号）。
-            const finalPrompt = `${prefix}${sanitizePromptForSceneLock(String(v.prompt || ''), roles)}`;
+            const finalPrompt = `${prefix}${sanitizePromptForSceneLock(String(v.prompt || ''), roles, String(v.scene_description || ''))}`;
             doGenerate('/api/generate/image-to-image', {
               ...v,
               prompt: finalPrompt,
@@ -1395,6 +1399,16 @@ export default function GeneratePage() {
               />
             )}
 
+            {refRolesInOrder().includes('scene') && (
+              <Form.Item
+                name="scene_description"
+                label="背景描述（选填，强烈建议填写）"
+                extra="用 5–10 个具体词描述你选为背景的那张图，例如：雪夜电车街道，蓝绿色电车，湿漉漉的轨道，飘雪，橙青灯光。不填时模型可能误用其它参考图的背景。"
+              >
+                <Input placeholder="例如：雪夜电车街道，蓝绿色电车，湿漉漉的轨道，飘雪，橙青灯光" />
+              </Form.Item>
+            )}
+
             <Form.Item name="prompt" label="一致性描述" rules={[{ required: true, message: '请输入要改变的内容' }]}>
               <TextArea rows={3} placeholder="描述要改变的场景 / 动作 / 光线，例如：保持人物身份不变，站在雨夜霓虹街道里回眸" />
             </Form.Item>
@@ -1500,9 +1514,15 @@ export default function GeneratePage() {
   const inputOf = (task: any) => {
     try { return JSON.parse(task.input_data || '{}'); } catch { return {}; }
   };
+  // 参考图一致性复用图生图接口，DB 的 source 列恒为 image_to_image，
+  // 真实模式只存在 input_data.source，历史标签不能一律写「文生图」。
+  const modeLabelOf = (task: any, imageFallback = '文生图', videoFallback = '文生视频') => {
+    if (inputOf(task)?.source === 'ref-consistency') return '参考图一致性';
+    return task.type === 'image' ? imageFallback : videoFallback;
+  };
   const promptOf = (task: any) => {
     const input = inputOf(task);
-    return (input.prompt || '').trim().slice(0, 40) || (task.type === 'image' ? '文生图' : '视频生成');
+    return (input.prompt || '').trim().slice(0, 40) || modeLabelOf(task, '文生图', '视频生成');
   };
   const briefOf = (task: any) => {
     const input = inputOf(task);
@@ -1788,7 +1808,7 @@ export default function GeneratePage() {
                   const isImage = task.type === 'image';
                   return (
                     <div className="gen-meta">
-                      <Tag icon={isImage ? <PictureOutlined /> : <VideoCameraOutlined />} style={{ margin: 0 }}>{isImage ? '图片' : '视频'}</Tag>
+                      <Tag icon={isImage ? <PictureOutlined /> : <VideoCameraOutlined />} style={{ margin: 0 }}>{modeLabelOf(task, '图片', '视频')}</Tag>
                       <Tag color={statusColor[task.status] || 'default'} style={{ margin: 0 }}>{statusText[task.status] || task.status}</Tag>
                       {item?.view && <Tag color="blue" style={{ margin: 0 }}>{item.view}</Tag>}
                       <Text className="gen-meta__prompt" title={promptOf(task)}>{promptOf(task)}</Text>
@@ -1824,7 +1844,7 @@ export default function GeneratePage() {
               </div>
             ) : sidebarItems.map((task: any) => {
               const isImage = task.type === 'image';
-              const title = (inputOf(task).prompt || '').trim().slice(0, 30) || (isImage ? '文生图' : '视频生成');
+              const title = (inputOf(task).prompt || '').trim().slice(0, 30) || modeLabelOf(task, '文生图', '视频生成');
               const dot = task.status === 'completed' ? 'done'
                 : (task.status === 'processing' || task.status === 'pending') ? 'active'
                 : task.status === 'failed' ? 'fail' : '';
@@ -1843,7 +1863,7 @@ export default function GeneratePage() {
                   </div>
                   <div className="gen-hist__txt">
                     <div className="gen-hist__ttl">{title}</div>
-                    <div className="gen-hist__sub">{isImage ? '文生图' : '文生视频'} · {timeAgo(task.created_at)}</div>
+                    <div className="gen-hist__sub">{modeLabelOf(task)} · {timeAgo(task.created_at)}</div>
                   </div>
                   {dot && (
                     <span

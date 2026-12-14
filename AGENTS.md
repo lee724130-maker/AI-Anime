@@ -1,5 +1,102 @@
 # 修复日志
 
+## 2026-12-14 15:05 提交前防泄露保护（每次提交前必做）
+> 背景：12-11 公开仓库历史泄露 SSH 密码（已改密码 + git-filter-repo 清历史 + force push）。为防止复发，建立三层保护。
+
+### 三层保护（已全部启用并验证）
+1. **`.gitignore` 收编 `.env*`**：根规则 `.env*` + `!.env.example` + `!*.env.example`，覆盖 `.env.production`/`.env.staging`/`.env.backup`/`.env.*.local` 等所有变体；example 放行。已用 `git check-ignore` 逐个验证 10 种变体全部忽略、3 种 example 全部放行。
+2. **`.env.example` 只放占位符**：由原来 12 个变量补全到 27 个（对齐实际 `.env`，含支付宝/SMTP/管理员邮箱），全部 `your_*`/`example.com` 占位符，无任何真实值。`git add -f` 之外的正常提交不可能带入真实 `.env`。
+3. **gitleaks pre-commit 自动拦截**：
+   - 二进制 `tools/gitleaks/gitleaks.exe`（v8.28.0，22MB，已 gitignore；安装脚本 `tools/gitleaks/install.cjs`，走环境变量代理下载）。
+   - 配置 `.gitleaks.toml`（extend 默认规则 + 白名单：`tools/gitleaks/`、lock 文件、已人工确认误报的 `backend/seed-prompt-templates.sql` 第 2 行 `-p<password>` 用法注释）。
+   - Hook `.githooks/pre-commit`，已 `git config core.hooksPath .githooks` 启用。原理：把暂存区 blob 导出到临时 git 仓库并 commit，用 gitleaks 历史扫描（实测 `--no-git` 目录模式会漏检，高熵串在该模式下不报；历史模式正常）。
+   - 验证：正常文件放行 ✓；高熵假 key 提交被拦截 exit=1 ✓（报出规则/文件/行号）；全库扫描 0 leak ✓。
+
+### 每次提交前的固定流程（必须执行）
+```
+git status --short                                    # 1. 看清要提交什么
+git diff --cached --name-only                         # 2. 确认暂存文件无敏感数据
+.githooks/pre-commit                                  # 3. 手动跑一次扫描（hook 会在 commit 时自动再跑）
+git commit -m "..."                                   # 4. hook 自动拦截；紧急情况才 --no-verify
+```
+- **禁止**把任何 `.env*` 非 example 文件、私钥、明文密码/授权码、服务器真实凭据写入仓库。
+- 误报处理：只在该文件的 `.gitleaks.toml` allowlist.paths 里**精确放行单个路径**，并写明理由；不要放宽规则本身。
+- gitleaks 未安装时 hook 只警告不阻断（安装：`node tools/gitleaks/install.cjs`）。
+
+## 2026-12-11 18:38 收工状态（次日从这里继续）
+- **工作区遗留 3 个 modified 文件，均未提交、未推 GitHub、未部署生产**（最近提交 `818bc10`）：
+  - `frontend/src/pages/Generate/index.tsx`：背景描述字段 + 背景锁去示例词（16:20）、历史类型 `modeLabelOf()` 修复（17:00）。
+  - `backend/src/utils/ai-service.util.ts`：背景排他规则去示例词 + 强排除其它参考图背景（16:20）。
+  - `AGENTS.md`：今日断点。
+- **次日待办**：①等用户测试新「背景描述」字段效果，再决定提交背景锁修复；②历史显示修复确认后一并提交；
+  ③支付收款方改法用户要求「后面再教」——届时指导其在 `b.alipay.com` 账户中心改商户别名（代码层不可改，不要伪造收款方）；
+  ④背景图拼贴感/脸手瑕疵仍需用户多案例测试后继续 P0/P1。
+- 验证基线：前后端 tsc、Jest 82/82、bg-conflict 27/27、其余 11 探针全绿、前端 build 通过；本地 3000/5173/5174 正常。
+
+## 2026-12-11 17:00 显示问题：历史类型按 input_data.source 判断 + 支付收款方结论
+- 用户反馈两处显示问题：参考图一致性生成的图在历史里仍显示「文生图」；支付宝二维码收银台显示「收款方：*文轩」，不想让付款人看到真实姓名。
+- **历史类型修复（已改本地代码，未部署）**：DB `generation_tasks.source` 被 `launchI2ITask()` 硬编码为 `image_to_image`，真实模式只能读 `input_data.source === 'ref-consistency'`。
+  - 文件 `frontend/src/pages/Generate/index.tsx`：新增 `modeLabelOf(task, imageFallback, videoFallback)`；`promptOf` 兜底文案、生成历史侧栏副标题、结果区模式 Tag 均改用它，一致性任务显示「参考图一致性」。
+  - 前端 `npx tsc --noEmit` 通过。
+  - 备注：`HistoryTable.tsx` 的「类型」列显示图片/视频，本身准确；`Tasks/index.tsx` 的 TYPE_LABEL 是任务中心另一套映射，非本次「生成历史」范围。
+- **支付收款方：代码无法修改，需到支付宝商家平台设置**：项目只调 `alipay.trade.page.pay` 生成 payUrl，前端 `Order/index.tsx` 的 PayModal 仅 `window.open(payUrl)`；「收款方：*文轩」由支付宝收银台按收款账户主体/商户别名展示，本项目不掌握该字段，不应在代码里伪造收款方。
+  - 修改路径：支付宝商家平台 `b.alipay.com` → 账户中心 → 商户别名 → 修改；或商家支付宝 App → 我的小店 → 店铺名称。
+  - 建议设成品牌名（如「AI Anime」或企业简称）；商户别名通常需与认证主体关联，纯「***企业」未必通过支付宝审核。
+  - 已核实无收款方文本的文件：`frontend/src/pages/Order/index.tsx`、`backend/src/modules/payment/payment.service.ts`、`payment.controller.ts`。
+- 状态：显示修复仅本地，未提交、未部署生产。
+
+## 2026-12-11 16:20 用户实测暴露新 bug：lock 示例词污染，改为填写具体背景描述
+- 用户任务143：图1=雪夜电车背景（含人物）、图2=姿势、图3=身份、图4/5=自由参考；生成图却用了图4的蓝金几何海报背景，没用图1。
+- **根因**：15:10 版 lock 里写了示例 `blue-and-gold geometric poster pattern` / `rainy night waterfront promenade`；用户图4恰好就是蓝金海报，模型把示例当成可用背景，从「不指定」参考图里抄了图案。
+- 对照实验 `Temp/qwenwork/1211/lock-fix/probe-lock-noexamples.cjs`：
+  - A 旧 lock（带示例）→ 复现蓝金海报背景（错）
+  - B 新 lock（删示例 + 中性自概括）→ 不再抄海报，但落到灰棕纯背景，仍未用图1雪夜电车
+  - C 新 lock + 显式描述「雪夜电车街道、蓝绿电车、湿轨道、飘雪、橙青灯光」→ 正确使用图1背景，脸手正常
+- 结论：**必须把所选背景图自身的描述写进 prompt**；只让模型“自行概括”仍可能落到中性背景。smart-describe 单图反推实测会幻觉成「暖光室内/木质墙面」，暂不能直接自动注入。
+- 实现：
+  - 前端 `Generate/index.tsx` 新增条件字段「背景描述（选填，强烈建议填写）」；有图设为 `scene` 时显示。
+  - `sanitizePromptForSceneLock(prompt, roles, sceneDesc)`：有描述时用 `The marked background image shows: ...`，无描述时用中性 lock；**彻底删除示例图案名**。
+  - 后端 `ai-service.util.ts` 三处文案同样删除示例词，并强排除其它参考图背景。
+- 验证：前后端 tsc、Jest 82/82；`probe-bg-conflict` 扩展为 3 场景 27/27；其余 11 探针全绿；后端重编重启。
+- 状态：仅本地改动，**未提交、未部署生产**；等用户用新字段重测。
+
+## 2026-12-11 15:10 背景图介入根因定位：通用背景锁无效，改为「自概括背景 + 重新布光」
+> 用户昨日反馈：只用同角色 3–6 张图相似度达标；一旦加背景图就抠图拼贴、脸/手有瑕疵。今日按断点先做 17 例对照，不改代码；样本结论明确后才改提示词。
+
+### 对照实验（脚本与证据在 `Temp/qwenwork/1211/bg-root/`）
+- 角色组：同一角色（五条悟）3–6 张参考图；背景组：纯蓝调雨夜水岸 / 含远处路人的雨夜街道 / 含人物的蓝金海报。
+- A 组（无背景图）：A1 5 张角色图 + 中性影棚 → 干净、姿势对；A2 仅文字描述背景 → 背景好但抬手姿势丢失。
+- B 组（纯背景图）：
+  - B1 6 图（5角色+背景）**通用强 lock** → 背景完全没用上，白底；说明 lock 在 6 图时失效。
+  - B2 4 图（3角色+背景）强 lock → 背景/姿势/脸手全对，最佳短提示。
+  - B3 6 图简化 lock → 背景对但姿势丢。
+  - B4 5 图强 lock → **误用角色图里的雪夜街道当背景**；B5 5 图简化 → 背景对、姿势对。
+  - B6 6 图「让模型先自行概括背景」→ 背景对、姿势对、脸手正常。
+- C 组（含人物海报背景）：
+  - C1/C4 强 lock、C3/C5 简化 lock、6/5 图 → 背景几乎都没用上，人物退回身份图的黑白线稿画风，姿势/手部变差。
+  - C2 6 图强 lock → 误用角色图里的雪夜电车背景。
+  - C6 5 图明确点名「blue-and-gold geometric pattern」→ 背景对、无海报人物污染。
+  - C7 6 图明确点名 + 重新布光 → 背景对、姿势对、脸手正常，最佳。
+  - C8 6 图「自概括背景」→ 背景对、姿势对，但脸仍偏线稿。
+- D 组：D2 两阶段（单人图 + 纯背景）依旧稳定，脸/手/背景/光影都好。
+
+### 根因结论
+- 不是「有背景图就必然拼贴」，也不是单纯图片数超限；核心是**通用背景锁只说“复刻构图/图形/文字/配色”，没有告诉模型背景具体是什么**。
+- 在 5–6 张图时，模型无法把抽象背景指令绑定到指定图片：要么忽略背景，要么拿角色参考图里的背景顶替，要么退回身份图的画风，进而出现脸/手瑕疵。
+- 只要背景被**具体描述**（用户写明、AI 反推写明，或让模型先自行概括），即使 6 张图也能正确锁背景、保持姿势与脸手。
+- 强 lock 的长篇通用措辞在 5–6 图场景反而有害；短而具体的绑定更稳。
+
+### 已实施的修复（仅本地，未部署）
+- 前端 `frontend/src/pages/Generate/index.tsx`：`sanitizePromptForSceneLock()` 的 lock 从 `CRITICAL BACKGROUND LOCK` 改为 `CRITICAL BACKGROUND BINDING`：先让模型用 5–10 个具体词概括背景图内容，再只使用概括出的背景，重新布光/补接地阴影，忽略背景图里的人物与其它图背景。
+- 后端 `backend/src/utils/ai-service.util.ts`：`sceneExclusiveRule`、`backgroundRule` 与 fallback 同步改为「先具体概括背景，再只使用概括出的背景」，避免 AI 反推继续生成抽象锁背景文案。
+- 更新 `probe-bg-conflict.cjs` 断言为新 lock 文案。
+
+### 验证
+- 两端 `tsc --noEmit` 通过；后端 Jest 82/82；12 个本地探针全绿（stage1 16/16、stage2 9/9、stage3 20/20、consistency 8/8、struct 6/6、roles 11/11、smart-roles 5/5、bg-conflict 14/14、i2i-max6 5/5、img-zoom 7/7、thumbs 4/4、p0-roles 9/9）。
+- 后端已用 `tsc -p tsconfig.build.json --incremental false` 重编并重启；`dist/utils/ai-service.util.js` 含新文案；本地 3000=401、5173=200、5174/admin=200。
+- 未提交、未推 GitHub、未部署生产（等用户测试新提示词效果后再定）。
+- **16:09 更正**：本地 `generation_tasks.source` 列由后端 `launchI2ITask()` 硬编码为 `image_to_image`，不能用来判断用户选了哪种生成模式；真实模式标记在 `input_data.source`（用户任务139 = `ref-consistency`）。我先前据此误判为普通图生图，已向用户更正。判断模式必须读 `input_data.source`。
+
 ## 2026-12-10 18:42 用户 P0 初测反馈：加背景图就出现「抠图拼贴感 + 面部/手部瑕疵」（明天继续排查）
 > 用户原话要点：只上传**同一个角色 3–6 张参考图**时，生成效果已经很相似；**一旦放入背景图作为背景**，生成的图片就会有瑕疵，像把人物从原图抠下来贴到背景上，且角色面部或手部会有问题。用户要求：先记录，明天多测一些案例和效果再判断原因，今天到此为止。
 
