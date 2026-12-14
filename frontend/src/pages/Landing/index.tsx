@@ -229,8 +229,8 @@ export default function Landing() {
                     前置条件是 index.css 里已加 button{font-family:inherit}——
                     没有它，button→a 会让字形从 UA 的 Arial 变成继承的 Segoe UI。
                     <a> 没有 button 的 UA 垂直居中，靠 landing.css 里 flex 复刻。 */}
-                <Link to="/register" className="lp-hero__btn">
-                  免费开始创作
+                <Link to="/try" className="lp-hero__btn">
+                  免费体验 · 无需注册
                 </Link>
                 <Link to="/login" className="lp-hero__btn lp-hero__btn--ghost">
                   已有账号？登录
@@ -518,8 +518,8 @@ export default function Landing() {
             </button>
           ) : (
             <>
-              <Link to="/register" className="lp-mbar__btn">
-                免费开始创作
+              <Link to="/try" className="lp-mbar__btn">
+                免费体验
               </Link>
               <Link to="/login" className="lp-mbar__btn lp-mbar__btn--ghost">
                 登录

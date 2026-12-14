@@ -52,9 +52,9 @@ export default function PublicShell({ children }: { children: ReactNode }) {
       ]
     : [
         { key: '/', label: '首页', icon: <HomeOutlined /> },
+        { key: '/try', label: '免费体验', icon: <FireOutlined /> },
         { key: '/open-gallery', label: '开源图片', icon: <CloudDownloadOutlined /> },
-        { key: '/viral', label: '热门创作', icon: <FireOutlined />, hidden: true },
-      ].filter((x) => !x.hidden);
+      ];
 
   const go = (key: string) => {
     navigate(key);

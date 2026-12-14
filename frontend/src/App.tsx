@@ -54,6 +54,7 @@ const EditorListPage = lazy(() => import('./pages/Editor'));
 const EditorPage = lazy(() => import('./pages/Editor/EditorPage'));
 const ComicStudioPage = lazy(() => import('./pages/ComicStudio'));
 const OpenGalleryPage = lazy(() => import('./pages/OpenGallery'));
+const TryPage = lazy(() => import('./pages/Try'));
 
 // 生产 bundle KI：页面级 loading 兜底
 function PageFallback() {
@@ -150,6 +151,8 @@ export default function App() {
               <Route path="/comic-studio/:id" element={<Shelled><UserLayout><ComicStudioPage /></UserLayout></Shelled>} />
               {/* 开源图鉴：2026-12-02 起对匿名开放（SEO 着陆页），故用 PublicOrShell 而非 Shelled */}
               <Route path="/open-gallery" element={<PublicOrShell><UserLayout><OpenGalleryPage /></UserLayout></PublicOrShell>} />
+              {/* 免登录体验页：匿名可访问，落脚 Conversion 漏斗第一环（2026-12-14） */}
+              <Route path="/try" element={<PublicOrShell><TryPage /></PublicOrShell>} />
               <Route path="/order" element={<Shelled><OrderPage /></Shelled>} />
               <Route path="/viral" element={<Shelled><UserLayout><ViralIndex /></UserLayout></Shelled>} />
               <Route path="/viral/create" element={<Shelled><UserLayout><ViralCreateTemplate /></UserLayout></Shelled>} />
