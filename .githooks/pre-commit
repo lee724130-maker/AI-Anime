@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# ============================================================
+# pre-commit 敏感信息拦截 —— 2026-12-14 建立
+# 背景：公开仓库历史曾泄露 SSH 密码，提交前必须自动扫描。
+#
+# 原理：把本次暂存区新增/修改的文件内容导出到一个临时 git 仓库，
+#       提交后交给 gitleaks 扫历史（目录模式对未提交内容无效，
+#       实测 gitleaks 8.28 的 --no-git 模式存在漏检，故走历史模式）。
+#
+# 启用：git config core.hooksPath .githooks
+# 跳过（仅紧急情况）：git commit --no-verify
+# ============================================================
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+GL="$ROOT/tools/gitleaks/gitleaks.exe"
+CFG="$ROOT/.gitleaks.toml"
+
+# gitleaks 未安装时：警告但不阻断（安装脚本见 tools/gitleaks/install.cjs）
+if [ ! -f "$GL" ]; then
+  echo "[pre-commit] ⚠ gitleaks 未安装，跳过敏感扫描（运行 node tools/gitleaks/install.cjs 安装）" >&2
+  exit 0
+fi
+
+# 只检查将要提交的文件（新增 A / 复制 C / 修改 M）
+STAGED="$(git diff --cached --name-only --diff-filter=ACM)"
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+TMP="$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/gl-precommit-$$")"
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+count=0
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  # 跳过 gitleaks 自身与忽略匹配的路径（配置里也白名单，这里省一次 IO）
+  case "$f" in
+    tools/gitleaks/*|package-lock.json|pnpm-lock.yaml|yarn.lock) continue ;;
+  esac
+  # 跳过二进制（gitleaks 只扫文本）
+  if [ -f "$ROOT/$f" ] && ! grep -Iq . "$ROOT/$f" 2>/dev/null; then continue; fi
+  # 用 git show 取暂存区 blob（不是工作区），确保扫的就是将要提交的内容
+  if git cat-file -e ":$f" 2>/dev/null; then
+    mkdir -p "$TMP/$(dirname "$f")"
+    git show ":$f" > "$TMP/$f" 2>/dev/null && count=$((count + 1))
+  fi
+done <<< "$STAGED"
+
+if [ "$count" -eq 0 ]; then
+  exit 0
+fi
+
+# 临时目录做成 git 仓库并提交，才能用 gitleaks 的历史扫描模式
+cd "$TMP" || exit 0
+git init -q 2>/dev/null
+git add -A 2>/dev/null
+git -c user.email=hook@local -c user.name=hook commit -qm "stage scan" 2>/dev/null
+
+OUT="$(mktemp 2>/dev/null || echo "$TMP/report.json")"
+"$GL" detect --source "$TMP" --config "$CFG" --no-banner --redact \
+  --report-format json --report-path "$OUT" >/dev/null 2>&1
+RC=$?
+
+cd "$ROOT" || exit 0
+if [ "$RC" -ne 0 ] && [ -s "$OUT" ]; then
+  echo "" >&2
+  echo "============================================================" >&2
+  echo "  🚫 提交被拦截：gitleaks 在暂存区发现疑似敏感信息" >&2
+  echo "============================================================" >&2
+  python - "$OUT" <<'PY' >&2
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding='utf-8'))
+except Exception:
+    print("（无法解析扫描报告）")
+    sys.exit(0)
+for f in data:
+    print(f"  规则: {f.get('RuleID')}")
+    print(f"  文件: {f.get('File')} (行 {f.get('StartLine')})")
+    print(f"  值:   {f.get('Secret', '')[:30]}...")
+    print()
+PY
+  echo "  处理办法：" >&2
+  echo "    1. 删除真实凭据，改用环境变量或占位符" >&2
+  echo "    2. 确认是误报 → 在 .gitleaks.toml 的 allowlist.paths 精确放行" >&2
+  echo "    3. 紧急情况可 git commit --no-verify 跳过（不推荐）" >&2
+  echo "============================================================" >&2
+  rm -f "$OUT"
+  exit 1
+fi
+rm -f "$OUT"
+echo "[pre-commit] ✓ 敏感信息扫描通过（$count 个文件）"
+exit 0

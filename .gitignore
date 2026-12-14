@@ -41,9 +41,11 @@ seed-*.sql
 test-ffmpeg.js
 backend/api-test-results.md
 
-# Env
-.env
-.env.local
+# Env —— 收编所有 .env* 变体（.env.production / .env.staging / .env.backup / .env.local 等）
+# 只放行 *.example 模板；模板内必须全部为占位符，禁止出现真实值。
+.env*
+!.env.example
+!*.env.example
 
 # OS
 .DS_Store
@@ -59,3 +61,8 @@ tools/.probe/
 
 # 探针的基线/比对 JSON 产物（tools/landing-link-probe.cjs 等输出，属于一次性测量数据）
 .probe-out/
+
+# gitleaks 本地二进制（22MB，不入库；用 tools/gitleaks/install.cjs 复现下载）
+tools/gitleaks/gitleaks.exe
+tools/gitleaks/LICENSE
+tools/gitleaks/README.md

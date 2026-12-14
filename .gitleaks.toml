@@ -1,0 +1,27 @@
+# gitleaks 配置 —— 提交前敏感信息扫描
+# 安装: node tools/gitleaks/install.cjs
+# 手动全库扫描: tools/gitleaks/gitleaks.exe detect --source . --config .gitleaks.toml --redact
+# 2026-12-14 建立。背景：公开仓库历史曾泄露 SSH 密码，故增加提交前自动拦截。
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "全局误报白名单"
+paths = [
+  "(^|/)tools/gitleaks/",
+  "(^|/)package-lock\\.json$",
+  "(^|/)pnpm-lock\\.yaml$",
+  "(^|/)yarn\\.lock$",
+  # 提示词模板种子：第 2 行注释里的 `mysql -uroot -p<password>` 被 generic-api-key
+  # 误判为密钥，实际 <password> 是文档占位符。该文件已人工确认无凭据。
+  "(^|/)backend/seed-prompt-templates\\.sql$",
+]
+# 用法示例里的占位符不是真实凭据：
+# -p<password> 出现在 SQL 种子文件的用法注释中
+regexes = [
+  "-p<password>",
+  "your_[a-z_]{3,}",
+  "your\\.domain",
+  "example\\.com",
+]
